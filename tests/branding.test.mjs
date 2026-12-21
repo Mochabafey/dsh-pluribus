@@ -1,0 +1,142 @@
+/**
+ * Naming consistency after the dsh-xdev → Pluribus (同乐者) rename.
+ * Catches half-finished renames across package metadata, client registration,
+ * wire paths, tools, views and relay defaults.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const read = (rel) => readFileSync(path.join(root, rel), 'utf8')
+const pkg = JSON.parse(read('package.json'))
+
+test('package + locale metadata use Pluribus (同乐者)', () => {
+  assert.equal(pkg.name, '@local/pluribus')
+  assert.equal(pkg.version, '0.2.1')
+  assert.equal(pkg.license, 'MIT')
+  assert.equal(pkg.dshGo.title.zh, '同乐者')
+  assert.equal(pkg.dshGo.title.en, 'Pluribus')
+  for (const strip of pkg.dshGo.contributes['composer.strip']) {
+    assert.match(strip.id, /^pluribus/)
+    assert.equal(strip.text, '同乐者')
+    assert.equal(strip.panel, 'pluribus')
+  }
+  for (const panel of pkg.dshGo.contributes.panels) {
+    assert.equal(panel.id, 'pluribus')
+    assert.equal(panel.title.zh, '同乐者')
+    assert.equal(panel.title.en, 'Pluribus')
+    assert.equal(panel.view, './views/pluribus.json')
+  }
+  for (const action of pkg.dshGo.contributes['composer.actions']) {
+    assert.match(action.id, /^pluribus/)
+    assert.equal(action.effect.page, 'panel:pluribus')
+  }
+  assert.equal(existsSync(path.join(root, 'views', 'pluribus.json')), true)
+  assert.equal(existsSync(path.join(root, 'views', 'xdev.json')), false, 'old static view removed')
+
+  const zh = JSON.parse(read('locale/zh.json'))
+  const en = JSON.parse(read('locale/en.json'))
+  assert.match(zh.meta.title, /同乐者/)
+  assert.equal(en.meta.title, 'Pluribus')
+  assert.match(zh.meta.description, /同乐者/)
+  assert.match(en.meta.description, /Pluribus/)
+  assert.equal(zh.meta.detail, 'docs/DETAIL.md')
+  assert.equal(en.meta.detail, 'docs/DETAIL.md')
+})
+
+test('bundle patch inserts the pluribus row named @local/pluribus', () => {
+  const patch = read('cordis.patch.yml')
+  assert.match(patch, /- id: pluribus\b/)
+  assert.match(patch, /name: '@local\/pluribus'/)
+  assert.equal(/- id: xdev\b/.test(patch), false)
+})
+
+test('host entry registers 14 pluribus_* tools and no xdev_* tools', () => {
+  const src = read('index.js')
+  const names = [...src.matchAll(/tool\('([a-z_]+)'/g)].map(m => m[1])
+  assert.equal(names.length, 14)
+  assert.deepEqual(names.filter(n => !n.startsWith('pluribus_')), [])
+  for (const expected of ['pluribus_list_devices', 'pluribus_mention', 'pluribus_share_session_snapshot', 'pluribus_join_session', 'pluribus_leave_session']) {
+    assert.ok(names.includes(expected), `missing ${expected}`)
+  }
+  assert.equal(/xdev_/.test(src), false, 'no legacy xdev_* tool names in index.js')
+  assert.match(src, /export const name = 'pluribus'/)
+  assert.match(src, /RPC_PATH/, 'RPC path imported from protocol')
+})
+
+test('protocol paths and relay defaults are pluribus', async () => {
+  const proto = await import('../src/shared/protocol.js')
+  assert.equal(proto.RELAY_PATH, '/pluribus')
+  assert.equal(proto.RPC_PATH, '/api/pluribus')
+  assert.equal(proto.RPC_ENDPOINT, 'pluribus')
+  const relay = read('relay/server.js')
+  for (const envName of ['PLURIBUS_RELAY_PORT', 'PLURIBUS_RELAY_HOST', 'PLURIBUS_RELAY_TOKEN', 'PLURIBUS_OFFLINE_TTL_MS', 'PLURIBUS_OFFLINE_MAX', 'PLURIBUS_MAX_FRAME']) {
+    assert.ok(relay.includes(envName), `relay uses ${envName}`)
+  }
+  assert.equal(/XDEV_/.test(relay), false, 'no legacy XDEV_ env vars in relay')
+  assert.match(relay, /req\.url\.startsWith\('\/pluribus'\)/)
+  assert.match(relay, /8787/, 'relay default port unchanged')
+  const lan = read('src/host/lan.js')
+  assert.match(lan, /const LAN_PATH = '\/pluribus'/)
+})
+
+test('client bundle registers pluribus slots and uses the new brand + locale keys', () => {
+  const src = read('client.js')
+  assert.equal(src.includes("id: '@local/pluribus'"), true)
+  assert.equal(src.includes("id: '@local/dsh-xdev'"), false)
+  assert.match(src, /name: 'conversation\.view', id: 'pluribus'/)
+  assert.match(src, /name: 'main', key: 'pluribus'/)
+  assert.match(src, /name: 'sidebar\.panellist', id: 'pluribus'/)
+  assert.equal(src.includes("'view.pluribus': '同乐者'"), true)
+  assert.equal(src.includes("'view.pluribus': 'Pluribus'"), true)
+  assert.equal(/\/api\/xdev/.test(src), false)
+  assert.match(src, /conn\.rpc\.call\('\/api', 'pluribus'/)
+})
+
+test('docs and detail are rebranded, no stale title or docs link', () => {
+  const readme = read('README.md')
+  assert.match(readme, /# Pluribus（同乐者）/)
+  assert.equal(readme.includes('cross-device-dsh-plugin-'), false, 'README links use renamed docs')
+  assert.equal(readme.includes('docs/pluribus-PLAN.md'), true)
+  assert.equal(readme.includes('docs/pluribus-PROGRESS.md'), true)
+  assert.equal(readme.includes('docs/pluribus-IDEAS.md'), true)
+  for (const f of ['pluribus-PLAN.md', 'pluribus-PROGRESS.md', 'pluribus-IDEAS.md']) {
+    assert.equal(existsSync(path.join(root, 'docs', f)), true, `docs/${f} exists`)
+  }
+  const detail = read('docs/DETAIL.md')
+  assert.match(detail, /Pluribus/)
+  assert.match(detail, /^# Pluribus/m, 'detail title uses the new name')
+  // A rename note may mention the old package; the opening description must not.
+  assert.match(detail.split('\n')[2], /@local\/pluribus/)
+})
+
+test('rename compatibility is deliberate: only legacy spots keep xdev', () => {
+  const core = read('src/host/core.js')
+  // legacy state path + legacy signature challenges + legacy source kind mention are intentional
+  assert.match(core, /'storages', 'xdev'/)
+  assert.match(core, /xdev-msg:/)
+  assert.match(core, /xdev-lan-hello:/)
+  assert.match(core, /legacy xdev/)
+  const compat = read('tests/rename-compat.test.mjs')
+  assert.match(compat, /legacy xdev state is migrated/)
+  // no leftover old brand in current user-facing labels
+  const client = read('client.js')
+  assert.equal(client.includes('XDev'), false, 'no XDev label left in client')
+  assert.equal(client.includes('跨设备'), false, 'no 跨设备 label left in client')
+})
+
+test('workspace package is self-contained: only the declared runtime files are referenced', () => {
+  const files = readdirSync(root)
+  assert.ok(files.includes('client.js') && files.includes('index.js') && files.includes('package.json'))
+  const pkgFiles = pkg.files
+  for (const entry of ['index.js', 'client.js', 'src', 'relay', 'cordis.patch.yml', 'docs', 'icon.svg', 'views', 'README.md']) {
+    assert.ok(pkgFiles.includes(entry), `files includes ${entry}`)
+  }
+  // README / package refer to docs that exist
+  for (const f of ['docs/DETAIL.md', 'docs/pluribus-PLAN.md', 'docs/pluribus-PROGRESS.md', 'docs/pluribus-IDEAS.md', 'relay/README.md']) {
+    assert.equal(statSync(path.join(root, f)).isFile(), true)
+  }
+})

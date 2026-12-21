@@ -4,9 +4,9 @@
 
 把多台 DeepSeek Harness 设备连起来：群聊、@ 其他设备的 Agent 干活、把别人的消息并入自己的会话。服务器只做中继，同一局域网（或 overlay）的设备自动直连。
 
-- 设计文档：[PLAN](docs/cross-device-dsh-plugin-PLAN.md)
-- 进度记录：[PROGRESS](docs/cross-device-dsh-plugin-PROGRESS.md)
-- 待办/想法：[IDEAS](docs/cross-device-dsh-plugin-IDEAS.md)
+- 设计文档：[PLAN](docs/pluribus-PLAN.md)
+- 进度记录：[PROGRESS](docs/pluribus-PROGRESS.md)
+- 待办/想法：[IDEAS](docs/pluribus-IDEAS.md)
 - 插件详情：[DETAIL](docs/DETAIL.md)
 
 ## 快速开始

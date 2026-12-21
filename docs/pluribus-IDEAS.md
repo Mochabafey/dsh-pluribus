@@ -1,7 +1,14 @@
-# dsh-xdev 规划 / 想法 / 缺陷（IDEAS）
+# Pluribus（同乐者）规划 / 想法 / 缺陷（IDEAS）
 
 > 用途：持续规划时把「要改进的、想加的、发现的 bug」记在这里；每轮挑 1–2 条做掉。
-> 对应进度：[PROGRESS](cross-device-dsh-plugin-PROGRESS.md)；设计：[PLAN](cross-device-dsh-plugin-PLAN.md)。
+> 对应进度：[PROGRESS](pluribus-PROGRESS.md)；设计：[PLAN](pluribus-PLAN.md)。本文件原名 `cross-device-dsh-plugin-IDEAS.md`；v0.2.0 起项目改名 Pluribus（同乐者），历史条目保留原名与原貌。
+
+## 已完成（v0.2.0 改名 + 兼容，2026-12-21）
+
+- [x] 项目改名 **Pluribus（同乐者）**：包名 `@local/pluribus`（0.2.0）、Host 行 id / 客户端 slot id `pluribus`、14 个工具 `pluribus_*`、RPC `/api/pluribus`、WS 路径 `/pluribus`、relay 环境变量 `PLURIBUS_*`、状态目录 `$DSH_HOME/storages/pluribus/`、静态视图 `views/pluribus.json`、UI 文案「同乐者」/「Pluribus」；仓库 https://github.com/Mochabafey/dsh-pluribus 。
+- [x] 兼容：首次启动自动从 `storages/xdev/state.json` 迁移（deviceId/房间/消息/绑定/密钥保留，旧文件不动，新状态优先）；旧 `xdev-msg:` / `xdev-lan-hello:` 签名仍验证通过（新签名 `pluribus-*`）；并入会话 `source.kind` 新值 `pluribus`，旧 `xdev` 行保留。单测 158/158，新增 `tests/rename-compat.test.mjs` 3 项。
+- [x] 文档：三份文档改名为 `pluribus-PLAN.md` / `pluribus-PROGRESS.md` / `pluribus-IDEAS.md` 并同步互相引用；PLAN 新增 BK 节；PROGRESS 顶部新增改名状态。
+- [ ] **会话头部「加入协作」按钮无样式**（修复中，待真机复核）：在「对话」页显示为无样式纯文本，下拉菜单同样；根因 `JoinButton` 组件未渲染 `<style>`（只有 XDev/Pluribus 标签页与全局面板渲染了 CSS）。修复方向：按 DSH 原生 header 动作样式（24px 胶囊、0.5px 边框、`--dsw` 系列 token）与原生 Menu 风格（`--dsw-menu-surface-fill`、`--dsw-elevation-prominent` 等）注入样式；修复后真机复核。
 
 ## 缺陷（待修）
 

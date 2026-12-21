@@ -1402,3 +1402,47 @@ test('join() flow awaits load() before setRoomId (same race as new-room)', async
   const pick = source.indexOf("await call(ctx, 'room.join', { sessionId, roomId: r.id }); await load(); setRoomId(r.id)")
   assert.ok(pick > 0)
 })
+
+// ================================================================ JoinButton native style regression
+// User report: the header "加入协作" button rendered as unstyled plain text on the Chat tab.
+// Root cause: JoinButton renders in conversation.session.header.utilities only; the shared css
+// was injected by the Pluribus tab/panel, which are not mounted there. The button now carries
+// its own <style>, and the trigger/menu follow the DSH native header-action + menu styling.
+
+test('JoinButton injects its own css and follows DSH native header-action/menu tokens', async () => {
+  const mock = createMockHost({ rooms: [{ id: 'room-a', title: '发布计划', lastSeq: 1, members: [{ deviceId: 'dev-self' }] }], bindings: {} })
+  const rt = mountSlot('conversation.session.header.utilities', { rpc: mock.rpc, sessionId: 'sess-1' })
+  try {
+    let tree = await rt.settle()
+    const styles = []
+    walk(tree, (n) => { if (n && n.type === 'style') styles.push(n) })
+    assert.ok(styles.length >= 1, 'JoinButton renders a <style> element in the header slot')
+    const cssText = textOf(styles[0])
+    for (const needle of [
+      '.pluribus-header-btn', '.pluribus-menu',
+      'height:24px', 'border-radius:999px', 'border:0.5px solid var(--dsw-alias-border-l2)',
+      'background:var(--dsw-alias-bg-layer-1)',
+      '--dsw-menu-surface-fill', '--dsw-menu-backdrop-filter', '--dsw-elevation-prominent',
+      '--dsw-radius-lg', '--dsh-menu-row-height:34px', '--dsw-alias-interactive-bg-hover',
+    ]) assert.ok(cssText.includes(needle), `header css includes ${needle}`)
+    // the trigger is a compact 24px pill and exposes menu semantics
+    const trigger = findByTypeAndText(tree, 'button', '加入协作')
+    assert.ok(trigger)
+    assert.equal(trigger.props['aria-haspopup'], 'menu')
+    assert.equal(trigger.props['aria-expanded'], false)
+    // open: menu is a positioned card with a backdrop and a separator
+    trigger.props.onClick()
+    tree = await rt.settle()
+    let menu = null, backdrop = null, sep = null
+    walk(tree, (n) => {
+      if (!n || !n.props) return
+      if (n.props.role === 'menu') menu = n
+      if (String(n.props.className || '').includes('pluribus-backdrop')) backdrop = n
+      if (String(n.props.className || '').includes('pluribus-menu-sep')) sep = n
+    })
+    assert.ok(menu, 'menu role=menu rendered')
+    assert.ok(backdrop, 'backdrop rendered beneath the menu')
+    assert.ok(sep, 'separator before the create/unbind rows')
+    assert.ok(textOf(tree).includes('发布计划'))
+  } finally { rt.unmount() }
+})

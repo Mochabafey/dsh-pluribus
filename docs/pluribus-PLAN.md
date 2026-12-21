@@ -5,7 +5,7 @@
 > 1. **服务器只做中继**，不承载业务数据、不做唯一可信源；设备之间能直连就直连。
 > 2. 在 **DSH 对话页面**里新增一个页面（View），展示**各设备 Agent 的对话/协作信息**。
 > 3. Agent 可以**直接 @ 其他设备的 Agent 干活**；**同一目标的会话沿用原会话**，没有对应会话才新开；整个过程通过**群聊**方式交流和呈现。
-> 状态：**已实现并持续迭代中**（v0.11.12，2026-12-21）。正文 v0.3/v0.4 是最初设计，实现进度见文末字母节（H 起）与 `cross-device-dsh-plugin-PROGRESS.md`。
+> 状态：**已实现并持续迭代中**（v0.11.12，2026-12-21；**v0.2.0 已改名 Pluribus（同乐者）**，见文末 BK 节）。正文 v0.3/v0.4 是最初设计，实现进度见文末字母节（H 起）与 `pluribus-PROGRESS.md`（原 `cross-device-dsh-plugin-PROGRESS.md`）；本文件原名 `cross-device-dsh-plugin-PLAN.md`。
 
 ## 0. 相对 v0.2 的关键变化
 
@@ -911,3 +911,49 @@ RPC 方法（首版）：
 
 - 全套 155/155，DSH Go check ok，运行态 active=224 failed=0，无 slot.crashed。
 - 非阻断剩余：附件分享、Windows 实机联调、解锁后新建房间选中复测。
+
+
+## BK. v0.2.0 改名 Pluribus（同乐者）（2026-12-21）
+
+项目从 **dsh-xdev / XDev / 跨设备** 改名为 **Pluribus**（中文名：**同乐者**），包版本升到 **0.2.0**。三份文档也由 `cross-device-dsh-plugin-PLAN.md` / `cross-device-dsh-plugin-PROGRESS.md` / `cross-device-dsh-plugin-IDEAS.md` 改名为 `pluribus-PLAN.md` / `pluribus-PROGRESS.md` / `pluribus-IDEAS.md`。
+
+**命名与位置**
+
+- 英文名 **Pluribus**，中文名 **同乐者**（名字取自「E pluribus unum」：多台设备、多个 Agent，合起来像一个团队）。
+- GitHub 仓库：https://github.com/Mochabafey/dsh-pluribus （公开，默认分支 `main`；原 `dsh-xdev` 仓库直接改名而来，中间一度叫过 `Pluribus`，最终为 `dsh-pluribus`）。
+- 本地目录：由 `Deepseek/dsh-xdev` 移到 `Deepseek/Pluribus`。
+
+**改了什么**
+
+| 项 | 旧 | 新（v0.2.0） |
+|---|---|---|
+| 包名 | `@local/dsh-xdev` | `@local/pluribus`（版本 `0.2.0`） |
+| Host 行 id / 客户端 slot id | `xdev` | `pluribus` |
+| 模型工具（14 个） | `xdev_*` | `pluribus_*`（全部） |
+| RPC | `/api/xdev` | `/api/pluribus` |
+| LAN 与中继 WS 路径 | `/xdev` | `/pluribus` |
+| relay 环境变量 | `XDEV_*` | `PLURIBUS_*` |
+| 状态目录 | `$DSH_HOME/storages/xdev/state.json` | `$DSH_HOME/storages/pluribus/state.json` |
+| DSH Go 静态视图 | `views/xdev.json` | `views/pluribus.json` |
+| UI 文案 | XDev / 跨设备 | 「同乐者」/「Pluribus」（含中继 UI 标签） |
+
+**兼容策略**
+
+- **旧状态自动迁移**：首次启动时从 `$DSH_HOME/storages/xdev/state.json` 迁移到 `$DSH_HOME/storages/pluribus/state.json`，`deviceId`、房间、消息、绑定、密钥都保留；旧文件保留不动（不删不改）。若新状态已存在，则优先用新状态，不再用旧状态覆盖。
+- **旧签名兼容**：旧 `xdev-msg:` / `xdev-lan-hello:` 挑战的 Ed25519 签名仍验证通过；新签名为 `pluribus-*`；防伪造校验保留。
+- **旧 `source.kind` 保留**：并入会话的 `source.kind` 新值为 `pluribus`，旧会话里已有的 `xdev` 行保留原样。
+- 两端需同时升级到 0.2.0（旧版客户端不识别新路径与新签名）。
+
+**验证**
+
+- 单测 **158/158 通过**；新增 `tests/rename-compat.test.mjs` 3 项：状态迁移、新状态优先于旧状态、旧签名兼容与防伪造。
+- 真机：重启/刷新 DSH NEXT 后侧栏与会话标签显示「同乐者」；点开标签页显示「局域网监听: 已就绪」，原 4 个房间（3 个「协作」+「UI 验收房间」）仍在，历史消息在；全局面板标题「同乐者」，原绑定/设置（`dispatchPolicy=confirm`、`passiveMerge=true`、`mergeLimit=20`）保留。
+- 旧 `~/.dsh/storages/xdev/state.json` 的 mtime 未变（17:11），确认旧状态文件未被改写。
+
+**修复的 UI 问题：会话头部「加入协作」按钮无样式（v0.2.1）**
+
+- 现象：用户反馈会话头部「加入协作」按钮及下拉菜单在「对话」页显示为无样式纯文本。
+- 根因：`JoinButton` 组件没有渲染 `<style>`；只有 Pluribus 的标签页与全局面板渲染了 CSS，故「对话」标签下（仅 JoinButton 挂载）样式完全缺失。
+- 修复：JoinButton 自注入样式；trigger 改为 DSH 原生 header 动作样式（24px 胶囊 `border-radius:999px`、`0.5px solid var(--dsw-alias-border-l2)`、`var(--dsw-alias-bg-layer-1)`、`font:inherit` 12px、内联 SVG 下拉箭头）；菜单改用原生 Menu 卡片变量（`--dsw-menu-surface-fill`、`--dsw-menu-backdrop-filter`、`--dsw-elevation-prominent`、`--dsw-radius-lg`、34px 行高、hover/active/focus-visible 用 `--dsw-alias-interactive-bg-*`）；`-webkit-app-region:no-drag`。
+- 验证：client 测试 +1（48 项）；真机 AX 复核 trigger 高 25px、菜单卡片 220×279、行高 35px、Esc 可关；高亮/hover 与原生一致（基于 DSH 源码 CSS 核对）。
+- 新增 `tests/branding.test.mjs` 8 项（改名一致性）；全套 **167/167**。

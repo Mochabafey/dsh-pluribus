@@ -287,22 +287,27 @@ window.__ModuleLoader__.load({
 .pluribus-switch-knob { width:16px; height:16px; border-radius:50%; background:var(--dsw-alias-bg-layer-3); transition:transform .12s ease; display:block; }
 .pluribus-switch.on .pluribus-switch-knob { transform:translateX(14px); }
 .pluribus-switch:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
-.pluribus-header-btn { display:inline-flex; align-items:center; gap:4px; height:28px; max-width:280px; padding:0 10px; border:none; border-radius:var(--dsw-radius-sm); background:transparent; color:var(--dsw-alias-label-primary); font-size:12px; line-height:18px; cursor:pointer; box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pluribus-header-btn { box-sizing:border-box; display:inline-flex; align-items:center; gap:4px; height:24px; max-width:280px; padding:0 8px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:999px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; line-height:18px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; -webkit-app-region:no-drag; }
 .pluribus-header-btn-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.pluribus-header-btn:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
+@media (hover: hover) { .pluribus-header-btn:hover:not(:disabled) { background:var(--dsw-alias-bg-layer-2); } }
 .pluribus-header-btn:active:not(:disabled) { background:var(--dsw-alias-interactive-bg-active); }
-.pluribus-header-btn:disabled { cursor:default; opacity:0.7; }
-.pluribus-pop { position:relative; display:inline-flex; align-items:center; }
+.pluribus-header-btn[aria-expanded='true'] { background:var(--dsw-alias-bg-layer-2); }
+.pluribus-header-btn:disabled { cursor:default; opacity:0.6; }
+.pluribus-header-btn:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
+.pluribus-header-caret { flex:none; color:var(--dsw-alias-label-tertiary); }
+.pluribus-pop { position:relative; display:inline-flex; align-items:center; -webkit-app-region:no-drag; }
 .pluribus-backdrop { position:fixed; inset:0; z-index:1099; }
-.pluribus-menu { position:absolute; top:calc(100% + 4px); right:0; z-index:1100; box-sizing:border-box; min-width:220px; max-width:320px; max-height:360px; overflow:auto; padding:4px; display:flex; flex-direction:column; gap:0; border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-3); box-shadow:var(--dsw-elevation-prominent, 0 3px 8px rgba(0,0,0,0.08), 0 0 20px rgba(0,0,0,0.06)); }
-.pluribus-menu-title { padding:6px 8px 4px; font-size:11px; color:var(--dsw-alias-label-secondary); }
-.pluribus-menu-item { display:flex; align-items:center; gap:6px; width:100%; box-sizing:border-box; min-height:34px; padding:6px 8px; border:none; border-radius:var(--dsw-radius-md); background:transparent; cursor:pointer; font-size:13px; line-height:20px; color:var(--dsw-alias-label-primary); text-align:left; }
-.pluribus-menu-item:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
+.pluribus-menu { position:absolute; top:calc(100% + 6px); right:0; z-index:1100; box-sizing:border-box; min-width:220px; max-width:320px; max-height:360px; overflow:auto; margin:0; padding:4px; display:flex; flex-direction:column; gap:0; border:0; border-radius:var(--dsw-radius-lg); background:var(--dsw-menu-surface-fill); -webkit-backdrop-filter:var(--dsw-menu-backdrop-filter); backdrop-filter:var(--dsw-menu-backdrop-filter); box-shadow:var(--dsw-elevation-prominent); --dsh-menu-row-height:34px; --dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2); --dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2); }
+.pluribus-menu-title { padding:6px 8px 4px; font-size:11px; line-height:16px; color:var(--dsw-alias-label-secondary); }
+.pluribus-menu-item { display:flex; align-items:center; gap:6px; width:100%; box-sizing:border-box; min-height:var(--dsh-menu-row-height, 34px); padding:6px 8px; border:none; border-radius:var(--dsw-radius-md); background:transparent; cursor:pointer; font:inherit; font-size:13px; line-height:20px; color:var(--dsw-alias-label-primary); text-align:left; }
+@media (hover: hover) { .pluribus-menu-item:hover:not(:disabled):not([aria-disabled='true']) { background:var(--dsw-alias-interactive-bg-hover); } }
+.pluribus-menu-item:active:not(:disabled) { background:var(--dsw-alias-interactive-bg-active); }
+.pluribus-menu-item:focus-visible { background:var(--dsw-alias-interactive-bg-hover); outline:none; }
 .pluribus-menu-item.active { font-weight:600; }
 .pluribus-menu-item-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pluribus-menu-item-meta { flex:none; font-size:11px; color:var(--dsw-alias-label-secondary); }
-.pluribus-menu-check { flex:none; color:var(--dsw-alias-state-business-primary); }
-.pluribus-menu-empty { padding:6px 8px; }
+.pluribus-menu-check { flex:none; color:var(--dsw-alias-state-business-primary); font-size:12px; }
+.pluribus-menu-empty { padding:6px 8px; font-size:13px; line-height:20px; color:var(--dsw-alias-label-secondary); }
 .pluribus-menu-sep { height:0.5px; margin:3px 0; background:var(--dsw-alias-border-l2); flex:none; }
 .pluribus-panel { display:flex; flex-direction:column; gap:8px; padding:10px 12px; border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); }
 .pluribus-field { display:flex; flex-direction:column; gap:4px; }
@@ -1150,12 +1155,21 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
 
       return h('div', {
         className: 'pluribus-pop',
-        onKeyDown: e => { if (e.key === 'Escape') setOpen(false) },
+        onKeyDown: e => { if (e.key === 'Escape') { setOpen(false); e.stopPropagation?.() } },
       },
+        // The session header renders this utility in isolation (no Pluribus tab/page
+        // is mounted), so its styles must travel with the component itself.
+        h('style', null, css),
         h('button', {
           className: 'pluribus-header-btn', type: 'button', onClick: toggleMenu, title: t('header.join'),
           disabled: state === 'busy', 'aria-haspopup': 'menu', 'aria-expanded': open, 'aria-busy': state === 'busy',
-        }, h('span', { className: 'pluribus-header-btn-label' }, label)),
+        },
+          h('span', { className: 'pluribus-header-btn-label' }, label),
+          h('svg', {
+            className: 'pluribus-header-caret', width: 10, height: 10, viewBox: '0 0 10 10', fill: 'none',
+            xmlns: 'http://www.w3.org/2000/svg', 'aria-hidden': 'true', focusable: 'false',
+          }, h('path', { d: 'M2.2 4 5 6.8 7.8 4', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round', strokeLinejoin: 'round' })),
+        ),
         open ? h('div', { className: 'pluribus-backdrop', 'aria-hidden': 'true', onClick: () => setOpen(false) }) : null,
         open ? h('div', { className: 'pluribus-menu', role: 'menu', 'aria-label': t('menu.rooms') },
           h('div', { className: 'pluribus-menu-title' }, t('menu.rooms')),

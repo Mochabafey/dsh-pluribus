@@ -1,8 +1,20 @@
-# dsh-xdev 进度文档（上下文压缩后先读这里）
+# Pluribus（同乐者）进度文档（上下文压缩后先读这里）
 
-> 对应目标：持续测试并完善 `@local/dsh-xdev`（跨设备 DSH 插件），直到完善。
-> 每轮做完事情后，在本文件顶部追加一条「最新状态」，不要删除历史。
-> 相关文档：[PLAN](cross-device-dsh-plugin-PLAN.md)（设计与里程碑）、[IDEAS](cross-device-dsh-plugin-IDEAS.md)（待办/缺陷/想法）。
+> 对应目标：持续测试并完善 `@local/pluribus（原 @local/dsh-xdev）`（跨设备 DSH 协作插件），直到完善。
+> 每轮做完事情后，在本文件顶部追加一条「最新状态」，不要删除历史。本文件原名 `cross-device-dsh-plugin-PROGRESS.md`。
+> 相关文档：[PLAN](pluribus-PLAN.md)（设计与里程碑）、[IDEAS](pluribus-IDEAS.md)（待办/缺陷/想法）。
+
+## 最新状态（2026-12-21，v0.2.0 改名 Pluribus（同乐者））
+
+**项目从 dsh-xdev / XDev / 跨设备 改名为 Pluribus（同乐者）；包版本 0.2.0。本轮只改文档与命名，历史章节里的 dsh-xdev 保留原貌。**
+
+- **命名与位置**：英文名 Pluribus，中文名 同乐者（取自「E pluribus unum」）；GitHub 仓库 https://github.com/Mochabafey/dsh-pluribus （公开，默认分支 `main`，原 `dsh-xdev` 仓库改名而来，中间一度叫过 Pluribus，最终 dsh-pluribus）；本地目录由 `Deepseek/dsh-xdev` 移到 `Deepseek/Pluribus`。
+- **改了什么**：包名 `@local/pluribus`（0.2.0，原 `@local/dsh-xdev`）；Host 行 id / 客户端 slot id `pluribus`（原 `xdev`）；14 个模型工具全部 `pluribus_*`（原 `xdev_*`）；RPC `/api/pluribus`（原 `/api/xdev`）；LAN 与中继 WS 路径 `/pluribus`（原 `/xdev`）；relay 环境变量 `PLURIBUS_*`（原 `XDEV_*`）；状态目录 `$DSH_HOME/storages/pluribus/state.json`（原 `storages/xdev/state.json`）；DSH Go 静态视图 `views/pluribus.json`（原 `views/xdev.json`）；UI 文案改为「同乐者」/「Pluribus」（含中继 UI 标签）。
+- **兼容策略**：首次启动自动从 `$DSH_HOME/storages/xdev/state.json` 迁移到 `$DSH_HOME/storages/pluribus/state.json`，`deviceId`、房间、消息、绑定、密钥全部保留，旧文件保留不动；若新状态已存在则优先用新状态。旧 `xdev-msg:` / `xdev-lan-hello:` 的 Ed25519 签名仍验证通过（新签名 `pluribus-*`）；并入会话的 `source.kind` 新值为 `pluribus`，旧会话里的 `xdev` 行保留。
+- **验证**：单测 **158/158 通过**；新增 `tests/rename-compat.test.mjs` 3 项（状态迁移、新状态优先于旧状态、旧签名兼容与防伪造）。真机重启/刷新 DSH NEXT 后侧栏与会话标签显示「同乐者」；标签页显示「局域网监听: 已就绪」，原 4 个房间（3 个「协作」+「UI 验收房间」）仍在，历史消息在；全局面板标题「同乐者」，原绑定/设置（`dispatchPolicy=confirm`、`passiveMerge=true`、`mergeLimit=20`）保留；旧 `~/.dsh/storages/xdev/state.json` 的 mtime 未变（17:11）。
+- **文档**：三份文档由 `cross-device-dsh-plugin-*.md` 改名为 `pluribus-*.md`，内部互相引用同步更新；文末 PLAN 新增 BK 节（改名详情）。
+- **UI 问题已修（待用户视觉复核）**：会话头部「加入协作」按钮在「对话」页显示为无样式纯文本（用户截图反馈）；根因是 `JoinButton` 组件没有渲染 `<style>`（CSS 只由「同乐者」标签页与全局面板渲染）。修复：JoinButton 自注入样式；trigger 改为 DSH 原生 header 动作样式（`height:24px` 胶囊、`border-radius:999px`、`0.5px solid var(--dsw-alias-border-l2)`、`--dsw-alias-bg-layer-1`、`font:inherit`、12px，带内联 SVG 下拉箭头）；菜单改为原生 Menu 卡片（`--dsw-menu-surface-fill`、`--dsw-menu-backdrop-filter`、`--dsw-elevation-prominent`、`--dsw-radius-lg`、34px 行高、hover/active/focus-visible 用 `--dsw-alias-interactive-bg-*`、分隔线 `--dsw-alias-border-l2`），并加 `-webkit-app-region:no-drag`。真机 AX 复核：trigger 25px 高、菜单卡片 220×279、行高 35px、菜单在 header 下方可见、Esc 可关。新增 client 测试 1 项（48 项 client）；新增 `tests/branding.test.mjs` 8 项（命名一致性）；全套 **167/167**。
+- **待办**：JoinButton 样式修复后真机复核（按钮与下拉菜单恢复 DSH 原生样式）；原有非阻断项（附件分享、Windows 实机联调、解锁后新建房间选中复测）仍在。
 
 ## 最新状态（2026-12-21 02:40，xdev-ui 全局面板：sidebar.panellist + main）
 
