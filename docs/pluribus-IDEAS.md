@@ -8,7 +8,7 @@
 - [x] 项目改名 **Pluribus（同乐者）**：包名 `@local/pluribus`（0.2.0）、Host 行 id / 客户端 slot id `pluribus`、14 个工具 `pluribus_*`、RPC `/api/pluribus`、WS 路径 `/pluribus`、relay 环境变量 `PLURIBUS_*`、状态目录 `$DSH_HOME/storages/pluribus/`、静态视图 `views/pluribus.json`、UI 文案「同乐者」/「Pluribus」；仓库 https://github.com/Mochabafey/dsh-pluribus 。
 - [x] 兼容：首次启动自动从 `storages/xdev/state.json` 迁移（deviceId/房间/消息/绑定/密钥保留，旧文件不动，新状态优先）；旧 `xdev-msg:` / `xdev-lan-hello:` 签名仍验证通过（新签名 `pluribus-*`）；并入会话 `source.kind` 新值 `pluribus`，旧 `xdev` 行保留。单测 158/158，新增 `tests/rename-compat.test.mjs` 3 项。
 - [x] 文档：三份文档改名为 `pluribus-PLAN.md` / `pluribus-PROGRESS.md` / `pluribus-IDEAS.md` 并同步互相引用；PLAN 新增 BK 节；PROGRESS 顶部新增改名状态。
-- [ ] **会话头部「加入协作」按钮无样式**（修复中，待真机复核）：在「对话」页显示为无样式纯文本，下拉菜单同样；根因 `JoinButton` 组件未渲染 `<style>`（只有 XDev/Pluribus 标签页与全局面板渲染了 CSS）。修复方向：按 DSH 原生 header 动作样式（24px 胶囊、0.5px 边框、`--dsw` 系列 token）与原生 Menu 风格（`--dsw-menu-surface-fill`、`--dsw-elevation-prominent` 等）注入样式；修复后真机复核。
+- [x] **会话头部「加入协作」按钮无样式** ✅ v0.2.1：根因 `JoinButton` 组件未渲染 `<style>`（CSS 只由 Pluribus 标签页与全局面板渲染）。修复：JoinButton 自注入样式；trigger 用原生 header 动作样式（24px 胶囊、`0.5px var(--dsw-alias-border-l2)`、`--dsw-alias-bg-layer-1`、12px、SVG 箭头）；菜单用原生 Menu token（`--dsw-menu-surface-fill`、`--dsw-menu-backdrop-filter`、`--dsw-elevation-prominent`、`--dsw-radius-lg`、34px 行高）；真机 AX 复核 trigger 25px、菜单 220×279、行高 35px、Esc 可关；测试 167/167。
 
 ## 缺陷（待修）
 
