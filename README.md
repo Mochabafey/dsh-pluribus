@@ -24,7 +24,7 @@
 ## 开发
 
 ```sh
-node --test tests/          # 167 项测试
+node --test tests/          # 168 项测试
 node relay/server.js        # 本地中继（可选）
 ```
 
