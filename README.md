@@ -24,7 +24,7 @@
 ## 开发
 
 ```sh
-node --test tests/          # 158 项测试
+node --test tests/          # 167 项测试
 node relay/server.js        # 本地中继（可选）
 ```
 
@@ -32,7 +32,7 @@ node relay/server.js        # 本地中继（可选）
 
 ## 从 dsh-xdev 改名
 
-v0.2.0 起项目由 **dsh-xdev / XDev / 跨设备** 更名为 **Pluribus / 同乐者**：
+v0.2.0 起项目由 **dsh-xdev / XDev / 跨设备** 更名为 **Pluribus / 同乐者**（v0.2.1 修复了会话头部按钮的原生样式）：
 
 | 旧 | 新 |
 |---|---|
@@ -45,4 +45,4 @@ v0.2.0 起项目由 **dsh-xdev / XDev / 跨设备** 更名为 **Pluribus / 同�
 | 消息签名挑战 `xdev-msg:` / `xdev-lan-hello:` | `pluribus-msg:` / `pluribus-lan-hello:`（仍接受旧签名） |
 | 并入会话行 `source.kind: "xdev"` | `"pluribus"`（旧会话里的 `xdev` 行保留） |
 
-两端需同时升级到 0.2.0；旧版客户端不识别新路径与新签名。
+两端需同时升级到 0.2.0 或更高；旧版客户端不识别新路径与新签名。

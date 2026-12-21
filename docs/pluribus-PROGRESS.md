@@ -4,6 +4,14 @@
 > 每轮做完事情后，在本文件顶部追加一条「最新状态」，不要删除历史。本文件原名 `cross-device-dsh-plugin-PROGRESS.md`。
 > 相关文档：[PLAN](pluribus-PLAN.md)（设计与里程碑）、[IDEAS](pluribus-IDEAS.md)（待办/缺陷/想法）。
 
+## 最新状态（2026-12-21，v0.2.1 修复会话头部按钮原生样式）
+
+- 用户截图反馈：会话页头部「加入协作」按钮是裸文本、下拉菜单是裸文字堆叠。根因：`JoinButton`（conversation.session.header.utilities）用了 `.pluribus-header-btn/.pluribus-menu` 等类名，但组件自身没渲染 `<style>{css}</style>`；只有「同乐者」标签页与全局面板渲染了 CSS，所以在「对话」标签下（仅 JoinButton 挂载）样式全丢。
+- 修复（client.js）：JoinButton 自己渲染 `<style>`；trigger 采用 DSH 原生 header 动作样式（24px 胶囊、`border-radius:999px`、`0.5px solid var(--dsw-alias-border-l2)`、`--dsw-alias-bg-layer-1`、`font:inherit` 12px、hover `--dsw-alias-bg-layer-2`、focus-visible、disabled、内联 SVG 箭头）；菜单用 DSH 原生 Menu token（`--dsw-menu-surface-fill`、`--dsw-menu-backdrop-filter`、`--dsw-elevation-prominent`、`--dsw-radius-lg`、`--dsh-menu-row-height:34px`、hover/active/focus-visible），`-webkit-app-region:no-drag`，Esc 关闭。文案/结构/行为不变。
+- 验证：**167/167**（`tests/client.test.mjs` 48，新增 JoinButton 自注入样式与原生 token 回归；新增 `tests/branding.test.mjs` 8 项命名一致性）。真机：重载后 AX 读到 trigger 25px 高（原裸文本无盒），打开菜单为 220×279 卡片、行高 35px、在 header 下方展开可见，Esc 关闭正常。
+- 文档：三份文档改名为 `pluribus-*.md`（仓库 docs 与工作区），内部链接与 README 链接同步；PLAN 追加 BK 节；本文件顶部新增两条（v0.2.0 改名 + v0.2.1 按钮修复）。
+- 版本 0.2.1；提交见 git log。
+
 ## 最新状态（2026-12-21，v0.2.0 改名 Pluribus（同乐者））
 
 **项目从 dsh-xdev / XDev / 跨设备 改名为 Pluribus（同乐者）；包版本 0.2.0。本轮只改文档与命名，历史章节里的 dsh-xdev 保留原貌。**
