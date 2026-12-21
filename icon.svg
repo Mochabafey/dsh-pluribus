@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Cross-device collaboration">
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#1f6feb"/>
+  <circle cx="20" cy="24" r="6" fill="#ffffff"/>
+  <circle cx="44" cy="24" r="6" fill="#ffffff"/>
+  <circle cx="32" cy="44" r="6" fill="#ffffff"/>
+  <path d="M24 27l6 12M40 27l-6 12M26 24h12" stroke="#ffffff" stroke-width="3" stroke-linecap="round" fill="none"/>
+</svg>

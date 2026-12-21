@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Cross-device collaboration",
+    "description": "Connect DeepSeek Harness devices through an optional relay, chat in rooms, @mention other devices' agents, and join sessions so their messages appear in your own chat.",
+    "detail": "docs/DETAIL.md"
+  }
+}

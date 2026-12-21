@@ -1,0 +1,60 @@
+{
+  "v": 1,
+  "type": "stack",
+  "title": "跨设备 · XDev",
+  "children": [
+    {
+      "type": "text",
+      "text": "群聊、@ 其他设备 Agent 与并入会话的完整界面在 DSH 对话页的「跨设备」标签页中（本机引擎模式可直接使用）。完整房间、@ 提及与加入会话界面位于对话页的 XDev 标签。"
+    },
+    {
+      "type": "list",
+      "items": [
+        {
+          "title": "打开跨设备页面 / Open XDev view",
+          "subtitle": "对话页 → 跨设备  ·  Conversation → XDev",
+          "icon": "chat",
+          "action": {
+            "id": "open-xdev"
+          }
+        },
+        {
+          "title": "加入协作 / Join collaboration",
+          "subtitle": "会话标题栏按钮，把当前会话并入房间  ·  header button that binds this session to a room",
+          "icon": "mention"
+        },
+        {
+          "title": "让 Agent 干活 / Ask another agent",
+          "subtitle": "在房间消息里 @设备名  ·  mention @DeviceName in a room message",
+          "icon": "agent"
+        }
+      ]
+    },
+    {
+      "type": "keyValue",
+      "items": [
+        [
+          "本机 / This device",
+          "status.deviceName"
+        ],
+        [
+          "中继 / Relay",
+          "status.relayReady"
+        ],
+        [
+          "局域网直连 / LAN direct",
+          "status.lanReady"
+        ],
+        [
+          "在线设备 / Peers",
+          "status.peers"
+        ]
+      ]
+    },
+    {
+      "type": "callout",
+      "tone": "info",
+      "text": "手机本机模式下，插件作为普通 DSH 插件运行；远程模式请改用桌面端或浏览器里的跨设备页面。 On the on-device engine the plugin runs as a normal DSH plugin; on a relay host use the XDev page in the desktop or browser client."
+    }
+  ]
+}

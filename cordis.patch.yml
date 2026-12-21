@@ -1,0 +1,20 @@
+# dsh-xdev bundle patch: insert the Host plugin row.
+# The row id `xdev` is the stable anchor for overrides in the user's patch layer.
+- insert:
+    - id: xdev
+      name: '@local/dsh-xdev'
+      config:
+        deviceName: ''
+        relayUrl: ''
+        relayToken: ''
+        dispatchPolicy: confirm
+        passiveMerge: true
+        mergeLimit: 20
+        defaultCwd: ''
+        lanPort: 8788
+        lan: true
+        lanPortTries: 8
+        defaultPreset: ''
+        confirmTimeoutMs: 1800000
+        taskTimeoutMs: 1800000
+        maxChainDepth: 8
