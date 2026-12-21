@@ -7,12 +7,12 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { XdevCore } from '../src/host/core.js'
+import { PluribusCore } from '../src/host/core.js'
 import { FRAME } from '../src/shared/protocol.js'
 
 async function mk(t, name) {
-  process.env.DSH_HOME = mkdtempSync(path.join(os.tmpdir(), `xdev-enc-${name}-`))
-  const c = new XdevCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: name, lan: false }, console)
+  process.env.DSH_HOME = mkdtempSync(path.join(os.tmpdir(), `pluribus-enc-${name}-`))
+  const c = new PluribusCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: name, lan: false }, console)
   await c.start()
   t.after(() => { c.stop(); try { rmSync(process.env.DSH_HOME, { recursive: true, force: true }) } catch {} })
   return c

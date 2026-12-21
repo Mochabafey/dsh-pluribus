@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "跨设备协作",
-    "description": "通过可选的中继连接多台 DeepSeek Harness 设备：群聊、@ 其他设备的 Agent 干活、把其他 Agent 的消息并入自己的会话，并共享群聊历史。",
+    "title": "同乐者（Pluribus）",
+    "description": "同乐者（Pluribus）— 通过可选的中继连接多台 DeepSeek Harness 设备：群聊、@ 其他设备的 Agent 干活、把其他 Agent 的消息并入自己的会话，并共享群聊历史。",
     "detail": "docs/DETAIL.md"
   }
 }

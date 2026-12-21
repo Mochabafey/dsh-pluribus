@@ -11,22 +11,22 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { XdevCore } from '../src/host/core.js'
+import { PluribusCore } from '../src/host/core.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const relayPath = path.join(here, '..', 'relay', 'server.js')
 
 test('B 的消息接入 A 的 bound session；事件形状通过安装版 snapshotSessionEvent', async (t) => {
   const port = 19100 + Math.floor(Math.random() * 50)
-  const relay = spawn(process.execPath, [relayPath], { env: { ...process.env, XDEV_RELAY_PORT: String(port) }, stdio: 'ignore' })
+  const relay = spawn(process.execPath, [relayPath], { env: { ...process.env, PLURIBUS_RELAY_PORT: String(port) }, stdio: 'ignore' })
   t.after(() => { try { relay.kill() } catch {} })
   await new Promise(r => setTimeout(r, 400))
   const mk = (name) => {
-    process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), `xdev-merge-rt-${name}-`))
-    return new XdevCore({
+    process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), `pluribus-merge-rt-${name}-`))
+    return new PluribusCore({
       get: () => undefined, effect: fn => fn(), on: () => () => {},
       agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} },
-    }, { deviceName: name, lan: false, relayUrl: `ws://127.0.0.1:${port}/xdev` }, console)
+    }, { deviceName: name, lan: false, relayUrl: `ws://127.0.0.1:${port}/pluribus` }, console)
   }
   const a = mk('Mac'); await a.start()
   const b = mk('Win'); await b.start()
@@ -48,7 +48,7 @@ test('B 的消息接入 A 的 bound session；事件形状通过安装版 snapsh
   assert.equal(appended.length, 1, 'message merged into bound session')
   const ev = appended[0]
   assert.equal(ev.type, 'user/message')
-  assert.equal(ev.data.source.kind, 'xdev')
+  assert.equal(ev.data.source.kind, 'pluribus')
   assert.equal(ev.data.source.form, 'notice')
   assert.match(ev.data.content[0].text, /来自 Windows 的消息/)
   assert.ok(ev.opts, 'append options present')

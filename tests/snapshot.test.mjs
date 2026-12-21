@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { XdevCore } from '../src/host/core.js'
+import { PluribusCore } from '../src/host/core.js'
 import { MSG } from '../src/shared/protocol.js'
 
 function fakeSession(id) {
@@ -22,12 +22,12 @@ function fakeSession(id) {
 }
 
 async function mk(t) {
-  process.env.DSH_HOME = mkdtempSync(path.join(os.tmpdir(), 'xdev-snap-'))
+  process.env.DSH_HOME = mkdtempSync(path.join(os.tmpdir(), 'pluribus-snap-'))
   const ctx = {
     get: () => undefined, effect: fn => fn(), on: () => () => {},
     agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} },
   }
-  const core = new XdevCore(ctx, { deviceName: 'Snap', lan: false }, { warn() {} })
+  const core = new PluribusCore(ctx, { deviceName: 'Snap', lan: false }, { warn() {} })
   await core.start()
   t.after(() => { core.stop(); try { rmSync(process.env.DSH_HOME, { recursive: true, force: true }) } catch {} })
   return core

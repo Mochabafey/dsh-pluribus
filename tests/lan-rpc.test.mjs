@@ -18,21 +18,21 @@ async function freePort() {
 
 test('lan.pairCode / lan.pair RPC routes work and validate input', async (t) => {
   const port = await freePort()
-  const home = mkdtempSync(path.join(os.tmpdir(), 'xdev-lanrpc-'))
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-lanrpc-'))
   process.env.DSH_HOME = home
   let route
   let core
   const ctx = {
     get(n) { return n === 'connection' ? { fetch: { register(r) { route = r; return () => {} } } } : undefined },
     effect(fn) { fn(); return () => {} }, on: () => () => {},
-    provide(n, v) { if (n === 'xdev') core = v },
+    provide(n, v) { if (n === 'pluribus') core = v },
     tools: { register: () => () => {} }, logger: { warn() {} },
   }
   apply(ctx, { deviceName: 'LanRpcTest', lan: true, lanPort: port })
   t.after(() => { try { core?.stop() } catch {} try { rmSync(home, { recursive: true, force: true }) } catch {} })
   for (let i = 0; i < 50 && !core?.lanReady; i++) await new Promise(r => setTimeout(r, 20))
   const call = async (method, payload) => {
-    const req = new Request('http://x/api/xdev', { method: 'POST', body: JSON.stringify({ type: 'client-request', rpcId: 'r', method: 'xdev', payload: { method, payload } }) })
+    const req = new Request('http://x/api/pluribus', { method: 'POST', body: JSON.stringify({ type: 'client-request', rpcId: 'r', method: 'pluribus', payload: { method, payload } }) })
     const res = await route.fetch(req)
     return res.json()
   }

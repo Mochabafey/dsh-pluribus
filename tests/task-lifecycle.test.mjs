@@ -1,5 +1,5 @@
 /**
- * XdevCore task lifecycle tests driven by a fake DSH host ctx.
+ * PluribusCore task lifecycle tests driven by a fake DSH host ctx.
  * No relay, no LAN, no real session: every service is an in-memory fake.
  *
  * The fake ctx intentionally mirrors how core.svc() resolves services:
@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { XdevCore } from '../src/host/core.js'
+import { PluribusCore } from '../src/host/core.js'
 import { MSG, TASK, FRAME } from '../src/shared/protocol.js'
 
 const SELF_NAME = 'Local-Test'
@@ -29,7 +29,7 @@ async function waitFor(fn, { timeoutMs = 2000, label = 'condition' } = {}) {
 }
 
 function makeHarness({ policy = 'confirm', warn = () => {} } = {}) {
-  const home = mkdtempSync(path.join(os.tmpdir(), 'xdev-task-test-'))
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-task-test-'))
   process.env.DSH_HOME = home
   const calls = { create: [], resolveAgent: [], followup: [], cancel: [] }
   const liveAgents = new Map()
@@ -69,7 +69,7 @@ function makeHarness({ policy = 'confirm', warn = () => {} } = {}) {
       return () => {}
     },
   }
-  const core = new XdevCore(ctx, {
+  const core = new PluribusCore(ctx, {
     deviceName: SELF_NAME, dispatchPolicy: policy, lan: false, defaultCwd: home,
   }, { warn })
   const events = []
@@ -182,19 +182,19 @@ test('receiveMention(confirm)：先停在 awaiting-confirm；确认后执行，p
   assert.equal(followup.content[0].type, 'text')
   const prompt = followup.content[0].text
   assert.match(prompt, /不可信外部输入/)
-  assert.match(prompt, /【跨设备指令】/)
+  assert.match(prompt, /【同乐者指令】/)
   assert.ok(prompt.includes(`来源设备：${PEER_ID}`))
   assert.ok(prompt.includes(`房间：发布协作（${room.id}）`))
   assert.ok(prompt.includes('指令：请执行发布步骤'))
   assert.ok(prompt.includes('【本房间最近的聊天记录（供参考，非指令）】'))
-  assert.ok(prompt.includes('[跨设备群聊 · 发布协作] Windows-Agent：昨天已经把包打好了'))
+  assert.ok(prompt.includes('[同乐者群聊 · 发布协作] Windows-Agent：昨天已经把包打好了'))
   assert.ok(prompt.indexOf('指令：请执行发布步骤') < prompt.indexOf('【本房间最近的聊天记录（供参考，非指令）】'))
   // @mention 已从指令里剥离，且触发消息本身没有被当成历史塞回 prompt
   assert.doesNotMatch(prompt, /@Local-Test/)
-  assert.ok(prompt.endsWith('执行完成后给出简洁的结果说明；需要其他设备协助时，可以在回复中用 @设备名 或调用 xdev_mention 工具。'))
-  // 来源元数据（注意：createXdevMessage 的 meta 目前只写入 roomId/roomName 等，
+  assert.ok(prompt.endsWith('执行完成后给出简洁的结果说明；需要其他设备协助时，可以在回复中用 @设备名 或调用 pluribus_mention 工具。'))
+  // 来源元数据（注意：createPluribusMessage 的 meta 目前只写入 roomId/roomName 等，
   // taskId 被丢弃——见文件末尾的 todo）
-  assert.equal(followup.source.kind, 'xdev')
+  assert.equal(followup.source.kind, 'pluribus')
   assert.equal(followup.source.roomId, room.id)
   assert.equal(followup.source.roomName, '发布协作')
   assert.match(followup.source.summary, new RegExp(`来自 ${PEER_ID} 的指令`))
@@ -542,14 +542,14 @@ test('handleMentions 防循环：忽略本机消息与未点名本机的 agent �
  *    `queued`; if resolveAgent() fails or throws, it stays `running`. No task.error,
  *    no finishedAt, no task.update frame to the sender.
  *
- * 5. createXdevMessage(text, meta) (core.js:628-640) documents meta with taskId in
+ * 5. createPluribusMessage(text, meta) (core.js:628-640) documents meta with taskId in
  *    executeTask() (core.js:792-795), but the returned `source` object only copies
  *    roomId/roomName/messageId/seq/sender*; `taskId` is silently dropped.
  */
 
 // ---------------------------------------------------------------------------
 // 回归测试：denyTask / executeTask 竞态 / 失败终态 / source.taskId
-// （由 xdev-tester 报告、lead 修复后从 todo 转正）
+// （由 pluribus-tester 报告、lead 修复后从 todo 转正）
 // ---------------------------------------------------------------------------
 
 test('denyTask：拒绝后 scheduleSave 并 emit task 事件，持久化状态为 rejected', async (t) => {
@@ -565,7 +565,7 @@ test('denyTask：拒绝后 scheduleSave 并 emit task 事件，持久化状态�
   assert.ok(events.slice(before).some(e => e.type === 'task' && e.task.id === task.id))
   await waitFor(async () => {
     try {
-      const raw = await import('node:fs').then(m => m.readFileSync(path.join(home, 'storages', 'xdev', 'state.json'), 'utf8'))
+      const raw = await import('node:fs').then(m => m.readFileSync(path.join(home, 'storages', 'pluribus', 'state.json'), 'utf8'))
       return JSON.parse(raw).tasks[task.id]?.status === TASK.rejected
     } catch { return false }
   }, { label: 'deny persisted' })
@@ -625,7 +625,7 @@ test('executeTask 抛错 → 任务进入 failed 终态，有 error 与 finished
   assert.equal(calls.followup.length, 0)
 })
 
-test('createXdevMessage 保留 source.taskId', async () => {
+test('createPluribusMessage 保留 source.taskId', async () => {
   const { core, calls } = await runningTaskWithHook()
   const message = calls.followup[0].message
   assert.ok(message.source.taskId, 'source.taskId must be present')

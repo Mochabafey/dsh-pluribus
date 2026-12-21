@@ -1,9 +1,9 @@
 /** Shared wire vocabulary for devices and the relay. Plain ESM, no dependencies. */
 
 export const PROTOCOL = 1
-export const RELAY_PATH = '/xdev'
-export const RPC_PATH = '/api/xdev'
-export const RPC_ENDPOINT = 'xdev'
+export const RELAY_PATH = '/pluribus'
+export const RPC_PATH = '/api/pluribus'
+export const RPC_ENDPOINT = 'pluribus'
 
 /** Relay-level frame types (device <-> relay). */
 export const RELAY = {
@@ -95,7 +95,7 @@ export function formatForSession(room, message, selfDeviceId) {
     : (message.sender?.name || message.sender?.deviceId || '未知')
   const roomName = room?.title || room?.id || message.roomId
   const body = message.text || ''
-  return `[跨设备群聊 · ${roomName}] ${who}：${body}`
+  return `[同乐者群聊 · ${roomName}] ${who}：${body}`
 }
 
 export function truncate(text, max) {

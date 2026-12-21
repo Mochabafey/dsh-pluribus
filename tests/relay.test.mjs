@@ -126,7 +126,7 @@ class RelayClient {
 }
 
 async function openClient(port, { deviceId, name = deviceId, token, card, hello = true } = {}) {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/xdev`)
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/pluribus`)
   const client = new RelayClient(ws)
   await new Promise((resolve, reject) => {
     ws.addEventListener('open', resolve, { once: true })
@@ -146,12 +146,12 @@ async function startRelay(t, env = {}) {
   const child = spawn(process.execPath, [relayPath], {
     env: {
       ...process.env,
-      XDEV_RELAY_HOST: '127.0.0.1',
-      XDEV_RELAY_PORT: String(port),
-      XDEV_RELAY_TOKEN: '',
-      XDEV_MAX_FRAME: '',
-      XDEV_OFFLINE_TTL_MS: '',
-      XDEV_OFFLINE_MAX: '',
+      PLURIBUS_RELAY_HOST: '127.0.0.1',
+      PLURIBUS_RELAY_PORT: String(port),
+      PLURIBUS_RELAY_TOKEN: '',
+      PLURIBUS_MAX_FRAME: '',
+      PLURIBUS_OFFLINE_TTL_MS: '',
+      PLURIBUS_OFFLINE_MAX: '',
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -163,7 +163,7 @@ async function startRelay(t, env = {}) {
   const relay = {
     port,
     child,
-    wsUrl: `ws://127.0.0.1:${port}/xdev`,
+    wsUrl: `ws://127.0.0.1:${port}/pluribus`,
     httpUrl: `http://127.0.0.1:${port}`,
     clients: new Set(),
     async health() {
@@ -251,8 +251,8 @@ test('relay：两个设备 hello 后收到 welcome/peers，devices 广播可见�
   assert.deepEqual(Object.keys(devicesAfterB.peers), ['dev-a'])
 })
 
-test('relay：设置 XDEV_RELAY_TOKEN 后，错误/缺失 token 被拒绝并断开；正确 token 可用；未 hello 的 send 被拒', async (t) => {
-  const relay = await startRelay(t, { XDEV_RELAY_TOKEN: 'top-secret-token' })
+test('relay：设置 PLURIBUS_RELAY_TOKEN 后，错误/缺失 token 被拒绝并断开；正确 token 可用；未 hello 的 send 被拒', async (t) => {
+  const relay = await startRelay(t, { PLURIBUS_RELAY_TOKEN: 'top-secret-token' })
 
   // 1) 错误 token
   const bad = await relay.connect({ hello: false })
@@ -322,10 +322,10 @@ test('relay：目标离线时帧入队，上线后按顺序排空（offline drai
   assert.deepEqual(c2.inbox.filter(m => m.type === RELAY.frame), [], 'offline queue must be drained exactly once')
 })
 
-test('relay：离线队列受 XDEV_OFFLINE_TTL_MS 与 XDEV_OFFLINE_MAX 约束', async (t) => {
+test('relay：离线队列受 PLURIBUS_OFFLINE_TTL_MS 与 PLURIBUS_OFFLINE_MAX 约束', async (t) => {
   // ---- TTL ----
   {
-    const relay = await startRelay(t, { XDEV_OFFLINE_TTL_MS: '60' })
+    const relay = await startRelay(t, { PLURIBUS_OFFLINE_TTL_MS: '60' })
     const a = await relay.connect({ deviceId: 'dev-a', name: 'Mac-A' })
     await a.next(m => m.type === RELAY.welcome, { label: 'A welcome' })
     a.send({ type: RELAY.send, to: 'dev-d', frame: { type: 'card', card: { name: 'expired' } } })
@@ -338,7 +338,7 @@ test('relay：离线队列受 XDEV_OFFLINE_TTL_MS 与 XDEV_OFFLINE_MAX 约束', 
 
   // ---- MAX ----
   {
-    const relay = await startRelay(t, { XDEV_OFFLINE_MAX: '2' })
+    const relay = await startRelay(t, { PLURIBUS_OFFLINE_MAX: '2' })
     const a = await relay.connect({ deviceId: 'dev-a', name: 'Mac-A' })
     await a.next(m => m.type === RELAY.welcome, { label: 'A welcome' })
     for (const n of [1, 2, 3]) {
@@ -351,7 +351,7 @@ test('relay：离线队列受 XDEV_OFFLINE_TTL_MS 与 XDEV_OFFLINE_MAX 约束', 
     await e.next(m => m.type === RELAY.frame, { label: 'first queued frame' })
     await e.next(m => m.type === RELAY.frame, { label: 'second queued frame' })
     for (const m of e.inbox) if (m.type === RELAY.frame) got.push(m.frame.card.n)
-    assert.deepEqual(got, [2, 3], 'XDEV_OFFLINE_MAX keeps only the newest frames')
+    assert.deepEqual(got, [2, 3], 'PLURIBUS_OFFLINE_MAX keeps only the newest frames')
   }
 })
 
@@ -373,11 +373,11 @@ test('relay：/healthz 返回 ok 与在线设备数，未知路径返回 404', a
 
   const notFound = await httpRequest(`${relay.httpUrl}/nope`)
   assert.equal(notFound.status, 404)
-  assert.equal(notFound.text, 'xdev relay')
+  assert.equal(notFound.text, 'pluribus relay')
 })
 
-test('relay：超过 XDEV_MAX_FRAME 的帧导致连接被关闭且不转发；其他连接不受影响', async (t) => {
-  const relay = await startRelay(t, { XDEV_MAX_FRAME: '1024' })
+test('relay：超过 PLURIBUS_MAX_FRAME 的帧导致连接被关闭且不转发；其他连接不受影响', async (t) => {
+  const relay = await startRelay(t, { PLURIBUS_MAX_FRAME: '1024' })
   const a = await relay.connect({ deviceId: 'dev-a', name: 'Mac-A' })
   const b = await relay.connect({ deviceId: 'dev-b', name: 'Win-B' })
   await a.next(m => m.type === RELAY.welcome, { label: 'A welcome' })

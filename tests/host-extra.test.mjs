@@ -14,7 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { XdevCore } from '../src/host/core.js'
+import { PluribusCore } from '../src/host/core.js'
 import { apply } from '../index.js'
 import { MSG, FRAME, RELAY } from '../src/shared/protocol.js'
 
@@ -30,7 +30,7 @@ async function waitFor(fn, { timeoutMs = 2500, intervalMs = 5, label = 'conditio
 }
 
 function makeCore(t, { policy = 'confirm' } = {}) {
-  const home = mkdtempSync(path.join(os.tmpdir(), 'xdev-extra-test-'))
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-extra-test-'))
   process.env.DSH_HOME = home
   const ctx = {
     get: () => undefined,
@@ -39,7 +39,7 @@ function makeCore(t, { policy = 'confirm' } = {}) {
     agents: { get: () => undefined },
     sessions: { get: () => undefined },
   }
-  const core = new XdevCore(ctx, { deviceName: SELF_NAME, dispatchPolicy: policy, lan: false }, { warn() {} })
+  const core = new PluribusCore(ctx, { deviceName: SELF_NAME, dispatchPolicy: policy, lan: false }, { warn() {} })
   const events = []
   core.onEvent((event) => events.push(event))
   t.after(() => {
@@ -187,7 +187,7 @@ test('room.leave / unbindSession：删掉 state.bindings[sessionId]；重复 lea
 })
 
 test('RPC（index.js）：room.join / binding.get / room.leave / room.rename / room.invite / room.history.share 走通', async (t) => {
-  const home = mkdtempSync(path.join(os.tmpdir(), 'xdev-rpc-test-'))
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-rpc-test-'))
   process.env.DSH_HOME = home
   let route = null
   let coreRef = null
@@ -205,7 +205,7 @@ test('RPC（index.js）：room.join / binding.get / room.leave / room.rename / r
     },
     on() { return () => {} },
     tools: { register(tool) { tools.push(tool); return () => {} } },
-    provide(name, value) { if (name === 'xdev') coreRef = value },
+    provide(name, value) { if (name === 'pluribus') coreRef = value },
     logger: { warn() {} },
     agents: { get: () => undefined },
     sessions: { get: () => undefined },
@@ -216,17 +216,17 @@ test('RPC（index.js）：room.join / binding.get / room.leave / room.rename / r
     try { coreRef?.stop() } catch { /* ignore */ }
     try { rmSync(home, { recursive: true, force: true }) } catch { /* ignore */ }
   })
-  await waitFor(() => route && coreRef && coreRef.deviceName === 'RpcHost-Test' && coreRef.timeoutTimer, { label: 'xdev RPC route + core started' })
-  assert.ok(tools.some(x => x.name === 'xdev_send_message'))
-  assert.ok(tools.some(x => x.name === 'xdev_read_room'))
-  assert.ok(tools.some(x => x.name === 'xdev_cancel_task'))
+  await waitFor(() => route && coreRef && coreRef.deviceName === 'RpcHost-Test' && coreRef.timeoutTimer, { label: 'pluribus RPC route + core started' })
+  assert.ok(tools.some(x => x.name === 'pluribus_send_message'))
+  assert.ok(tools.some(x => x.name === 'pluribus_read_room'))
+  assert.ok(tools.some(x => x.name === 'pluribus_cancel_task'))
 
   let rpcSeq = 0
   async function rpc(method, payload = {}) {
-    const res = await route.fetch(new Request('http://xdev.local/api/xdev', {
+    const res = await route.fetch(new Request('http://pluribus.local/api/pluribus', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ type: 'client-request', method: 'xdev', rpcId: `rpc-${++rpcSeq}`, payload: { method, payload } }),
+      body: JSON.stringify({ type: 'client-request', method: 'pluribus', rpcId: `rpc-${++rpcSeq}`, payload: { method, payload } }),
     }))
     return res.json()
   }
@@ -295,11 +295,11 @@ test('RPC（index.js）：room.join / binding.get / room.leave / room.rename / r
   assert.equal(coreRef.state.outbox.find(i => i.frame === req).to, 'p9')
   assert.equal(req.limit, 5)
 
-  // 未知方法 → ok:false + xdev/internal
+  // 未知方法 → ok:false + pluribus/internal
   const bad = await rpc('no.such.method', {})
   assert.equal(bad.result.ok, false)
-  assert.equal(bad.result.error.code, 'xdev/internal')
-  assert.match(bad.result.error.message, /unknown xdev method/)
+  assert.equal(bad.result.error.code, 'pluribus/internal')
+  assert.match(bad.result.error.message, /unknown pluribus method/)
 })
 
 // ------------------------------------------------------------------ invite / rename
@@ -923,7 +923,7 @@ test('回归：createRoom 先建完整成员表再发 invite（有 relay 时首�
   assert.equal(room.members.length, 4)
 })
 
-test('xdev_list_devices 返回的 self 卡片不会被 @ 解析误匹配，xdev_mention 拒绝自己', async (t) => {
+test('pluribus_list_devices 返回的 self 卡片不会被 @ 解析误匹配，pluribus_mention 拒绝自己', async (t) => {
   const { core } = await startCore(t)
   core.ensurePeerCard('p1', { name: 'Alpha' })
   const devices = core.listDevices()
@@ -998,9 +998,9 @@ test('relay welcome 后自动向在线房间成员请求历史（补离线缺口
 test('历史消息也校验签名：已知公钥的 peer 伪造/无签名历史被丢弃，真签名历史被接受', async (t) => {
   const { core } = await startCore(t)
   const peer = await (async () => {
-    process.env.DSH_HOME = mkdtempSync(path.join(os.tmpdir(), 'xdev-hist-sig-'))
-    const { XdevCore } = await import('../src/host/core.js')
-    const p = new XdevCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: 'Peer', lan: false }, console)
+    process.env.DSH_HOME = mkdtempSync(path.join(os.tmpdir(), 'pluribus-hist-sig-'))
+    const { PluribusCore } = await import('../src/host/core.js')
+    const p = new PluribusCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: 'Peer', lan: false }, console)
     await p.start(); return p
   })()
   t.after(() => peer.stop())

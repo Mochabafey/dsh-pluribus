@@ -1,8 +1,8 @@
 {
-  "name": "@local/dsh-xdev",
-  "version": "0.1.0",
+  "name": "@local/pluribus",
+  "version": "0.2.0",
   "private": true,
-  "description": "Cross-device collaboration for DeepSeek Harness: relay-assisted device mesh, room chat, @agent dispatch, session join and shared chat history.",
+  "description": "Pluribus (同乐者) — cross-device collaboration for DeepSeek Harness: relay-assisted device mesh, room chat, @agent dispatch, session join and shared chat history.",
   "type": "module",
   "icon": "./icon.svg",
   "exports": {
@@ -45,45 +45,45 @@
   "dshGo": {
     "v": 1,
     "title": {
-      "zh": "跨设备",
-      "en": "XDev"
+      "zh": "同乐者",
+      "en": "Pluribus"
     },
     "icon": "team",
     "contributes": {
       "composer.strip": [
         {
-          "id": "xdev-status",
+          "id": "pluribus-status",
           "icon": "team",
-          "text": "跨设备",
-          "panel": "xdev"
+          "text": "同乐者",
+          "panel": "pluribus"
         }
       ],
       "panels": [
         {
-          "id": "xdev",
+          "id": "pluribus",
           "title": {
-            "zh": "跨设备",
-            "en": "XDev"
+            "zh": "同乐者",
+            "en": "Pluribus"
           },
           "icon": "team",
           "placement": [
             "session.tab",
             "features"
           ],
-          "view": "./views/xdev.json"
+          "view": "./views/pluribus.json"
         }
       ],
       "composer.actions": [
         {
-          "id": "xdev-open",
+          "id": "pluribus-open",
           "label": {
-            "zh": "跨设备",
-            "en": "XDev"
+            "zh": "同乐者",
+            "en": "Pluribus"
           },
           "icon": "team",
           "effect": {
             "type": "open",
-            "page": "panel:xdev"
+            "page": "panel:pluribus"
           }
         }
       ]

@@ -1,4 +1,4 @@
-/** Minimal, dependency-free WebSocket server (RFC 6455) for the xdev relay. */
+/** Minimal, dependency-free WebSocket server (RFC 6455) for the pluribus relay. */
 import { createHash } from 'node:crypto'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'

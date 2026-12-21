@@ -6,14 +6,14 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { XdevCore } from '../src/host/core.js'
+import { PluribusCore } from '../src/host/core.js'
 import { apply } from '../index.js'
 
 async function start(t) {
-  const home = mkdtempSync(path.join(os.tmpdir(), 'xdev-read-test-'))
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-read-test-'))
   process.env.DSH_HOME = home
   const ctx = { get: () => undefined, effect(fn) { fn(); return () => {} }, on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined } }
-  const core = new XdevCore(ctx, { deviceName: 'R', lan: false }, { warn() {} })
+  const core = new PluribusCore(ctx, { deviceName: 'R', lan: false }, { warn() {} })
   await core.start()
   t.after(() => { core.stop(); try { rmSync(home, { recursive: true, force: true }) } catch {} })
   return core
@@ -31,7 +31,7 @@ test('markRoomRead clamps to lastSeq and advances monotonically', async (t) => {
 })
 
 test('events.poll exposes reads and room.read RPC persists through the route', async (t) => {
-  const home = mkdtempSync(path.join(os.tmpdir(), 'xdev-read-rpc-'))
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-read-rpc-'))
   process.env.DSH_HOME = home
   let route
   const ctx = {
@@ -42,7 +42,7 @@ test('events.poll exposes reads and room.read RPC persists through the route', a
   apply(ctx, { deviceName: 'RPC', lan: false })
   await new Promise(r => setTimeout(r, 50))
   const call = async (method, payload) => {
-    const req = new Request('http://x/api/xdev', { method: 'POST', body: JSON.stringify({ type: 'client-request', rpcId: 'r', method: 'xdev', payload: { method, payload } }) })
+    const req = new Request('http://x/api/pluribus', { method: 'POST', body: JSON.stringify({ type: 'client-request', rpcId: 'r', method: 'pluribus', payload: { method, payload } }) })
     const res = await route.fetch(req)
     return res.json()
   }

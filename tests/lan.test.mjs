@@ -1,5 +1,5 @@
 /**
- * LAN transport integration test: two XdevCore instances behind one relay
+ * LAN transport integration test: two PluribusCore instances behind one relay
  * should discover each other's LAN endpoints, connect directly, and keep
  * delivering frames when the relay is killed.
  */
@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer as createNetServer } from 'node:net'
-import { XdevCore } from '../src/host/core.js'
+import { PluribusCore } from '../src/host/core.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const relayPath = path.join(here, '..', 'relay', 'server.js')
@@ -37,23 +37,23 @@ async function waitFor(fn, timeoutMs = 12000) {
 }
 
 function makeCore(name, port, relayPort) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `xdev-lan-test-${name}-`))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `pluribus-lan-test-${name}-`))
   process.env.DSH_HOME = tmp
-  return new XdevCore({
+  return new PluribusCore({
     get: () => undefined,
     effect: (fn) => { fn(); return () => {} },
     on: () => () => {},
     agents: { get: () => undefined },
     sessions: { get: () => undefined },
     logger: { warn: (...a) => console.log('[warn]', ...a) },
-  }, { deviceName: name, relayUrl: `ws://127.0.0.1:${relayPort}/xdev`, lanPort: port }, console)
+  }, { deviceName: name, relayUrl: `ws://127.0.0.1:${relayPort}/pluribus`, lanPort: port }, console)
 }
 
 test('LAN direct path works and survives relay outage', async (t) => {
   const relayPort = await freePort()
   const base = await freePort()
   const relay = spawn(process.execPath, [relayPath], {
-    env: { ...process.env, XDEV_RELAY_PORT: String(relayPort) }, stdio: 'ignore',
+    env: { ...process.env, PLURIBUS_RELAY_PORT: String(relayPort) }, stdio: 'ignore',
   })
   t.after(() => { try { relay.kill() } catch { /* ignore */ } })
   await new Promise(r => setTimeout(r, 500))
@@ -95,15 +95,15 @@ test('a LAN hello from an unknown device is refused', async () => {
 })
 
 test('LAN hello 需要签名：已知设备伪造 deviceId 无签名会被拒；真实设备签名可过', async (t) => {
-  const { XdevCore } = await import('../src/host/core.js')
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xdev-lan-sig-'))
+  const { PluribusCore } = await import('../src/host/core.js')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pluribus-lan-sig-'))
   process.env.DSH_HOME = tmp
   const ctx = { get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }
-  const core = new XdevCore(ctx, { deviceName: 'Owner', lan: false }, console)
+  const core = new PluribusCore(ctx, { deviceName: 'Owner', lan: false }, console)
   await core.start()
-  const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'xdev-lan-sig2-'))
+  const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'pluribus-lan-sig2-'))
   process.env.DSH_HOME = tmp2
-  const peer = new XdevCore(ctx, { deviceName: 'Peer', lan: false }, console)
+  const peer = new PluribusCore(ctx, { deviceName: 'Peer', lan: false }, console)
   await peer.start()
   t.after(() => { core.stop(); peer.stop(); try { fs.rmSync(tmp, { recursive: true, force: true }) } catch {} try { fs.rmSync(tmp2, { recursive: true, force: true }) } catch {} })
   const pub = peer.card().publicKey
@@ -119,10 +119,10 @@ test('LAN hello 需要签名：已知设备伪造 deviceId 无签名会被拒；
 })
 
 test('room 消息签名：自己发的消息带 sig；有公钥的 peer 伪造/无签名被丢弃，真签名通过', async (t) => {
-  const { XdevCore } = await import('../src/host/core.js')
+  const { PluribusCore } = await import('../src/host/core.js')
   const mk = async (name) => {
-    process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), `xdev-msgsig-${name}-`))
-    const c = new XdevCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: name, lan: false }, console)
+    process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), `pluribus-msgsig-${name}-`))
+    const c = new PluribusCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: name, lan: false }, console)
     await c.start()
     return c
   }
@@ -156,10 +156,10 @@ test('room 消息签名：自己发的消息带 sig；有公钥的 peer 伪造/�
 })
 
 test('LAN 配对码：生成后可用一次；错码被拒；用码 hello 可让未知设备加入', async (t) => {
-  const { XdevCore } = await import('../src/host/core.js')
+  const { PluribusCore } = await import('../src/host/core.js')
   const mk = async (name) => {
-    process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), `xdev-pair-${name}-`))
-    const c = new XdevCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: name, lan: false }, console)
+    process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), `pluribus-pair-${name}-`))
+    const c = new PluribusCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: name, lan: false }, console)
     await c.start()
     return c
   }
@@ -181,9 +181,9 @@ test('LAN 配对码：生成后可用一次；错码被拒；用码 hello 可让
 })
 
 test('LAN 配对码 10 分钟后过期（lanPairExpiresIn=0，takeLanPairCode 返回 false）', async (t) => {
-  const { XdevCore } = await import('../src/host/core.js')
-  process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'xdev-pair-exp-'))
-  const c = new XdevCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: 'Exp', lan: false }, console)
+  const { PluribusCore } = await import('../src/host/core.js')
+  process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'pluribus-pair-exp-'))
+  const c = new PluribusCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: 'Exp', lan: false }, console)
   await c.start()
   t.after(() => c.stop())
   const code = c.newLanPairCode()
@@ -196,15 +196,15 @@ test('LAN 配对码 10 分钟后过期（lanPairExpiresIn=0，takeLanPairCode �
 })
 
 test('配对后拨号方也认识对方：lan.welcome 带 card → 拨号方 peers 有对方（名字/公钥）', async (t) => {
-  const { XdevCore } = await import('../src/host/core.js')
+  const { PluribusCore } = await import('../src/host/core.js')
   const free = await new Promise((resolve) => {
     import('node:net').then(({ createServer }) => {
       const srv = createServer(); srv.listen(0, '127.0.0.1', () => { const p = srv.address().port; srv.close(() => resolve(p)) })
     })
   })
   const mk = async (name, port) => {
-    process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), `xdev-pair2-${name}-`))
-    const c = new XdevCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: name, lan: true, lanPort: port }, console)
+    process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), `pluribus-pair2-${name}-`))
+    const c = new PluribusCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: name, lan: true, lanPort: port }, console)
     await c.start()
     return c
   }
@@ -222,9 +222,9 @@ test('配对后拨号方也认识对方：lan.welcome 带 card → 拨号方 pee
 })
 
 test('配对码连续猜错 10 次后被作废（防暴力猜 6 位码）', async (t) => {
-  const { XdevCore } = await import('../src/host/core.js')
-  process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'xdev-pair-bf-'))
-  const c = new XdevCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: 'BF', lan: false }, console)
+  const { PluribusCore } = await import('../src/host/core.js')
+  process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'pluribus-pair-bf-'))
+  const c = new PluribusCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: 'BF', lan: false }, console)
   await c.start()
   t.after(() => c.stop())
   const code = c.newLanPairCode()
@@ -236,10 +236,10 @@ test('配对码连续猜错 10 次后被作废（防暴力猜 6 位码）', asyn
 })
 
 test('LAN hello 的 card 不能替换已信任的公钥（防密钥替换攻击）', async (t) => {
-  const { XdevCore } = await import('../src/host/core.js')
+  const { PluribusCore } = await import('../src/host/core.js')
   const mk = async (name) => {
-    process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), `xdev-keysub-${name}-`))
-    const c = new XdevCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: name, lan: false }, console)
+    process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), `pluribus-keysub-${name}-`))
+    const c = new PluribusCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: name, lan: false }, console)
     await c.start(); return c
   }
   const a = await mk('A'); const b = await mk('B'); const evil = await mk('Evil')
@@ -253,9 +253,9 @@ test('LAN hello 的 card 不能替换已信任的公钥（防密钥替换攻击�
 })
 
 test('onLanState：一条 LAN 连接关闭但仍有活的 LAN 连接时，transport 保持 lan（防双向拨号竞态）', async (t) => {
-  const { XdevCore } = await import('../src/host/core.js')
-  process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'xdev-lanstate-'))
-  const c = new XdevCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: 'LS', lan: false }, console)
+  const { PluribusCore } = await import('../src/host/core.js')
+  process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'pluribus-lanstate-'))
+  const c = new PluribusCore({ get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }, { deviceName: 'LS', lan: false }, console)
   await c.start()
   t.after(() => c.stop())
   c.state.peers['p1'] = { deviceId: 'p1', name: 'P1', transport: 'lan', lan: true }

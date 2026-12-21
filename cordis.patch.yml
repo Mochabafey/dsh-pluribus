@@ -1,8 +1,8 @@
-# dsh-xdev bundle patch: insert the Host plugin row.
-# The row id `xdev` is the stable anchor for overrides in the user's patch layer.
+# dsh-pluribus bundle patch: insert the Host plugin row.
+# The row id `pluribus` is the stable anchor for overrides in the user's patch layer.
 - insert:
-    - id: xdev
-      name: '@local/dsh-xdev'
+    - id: pluribus
+      name: '@local/pluribus'
       config:
         deviceName: ''
         relayUrl: ''

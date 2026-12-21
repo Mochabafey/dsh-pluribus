@@ -1,5 +1,5 @@
 /**
- * Deterministic randomized operations against XdevCore with invariant checks.
+ * Deterministic randomized operations against PluribusCore with invariant checks.
  * Catches seq collisions, lastSeq drift, duplicate message ids and capacity
  * overruns after interleaved local sends / incoming frames / history merges /
  * bindings. Fast (a few hundred steps).
@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { XdevCore } from '../src/host/core.js'
+import { PluribusCore } from '../src/host/core.js'
 
 function makeRandom(seed) {
   let x = seed
@@ -18,13 +18,13 @@ function makeRandom(seed) {
 
 async function runSeed(seed, t) {
   const rand = makeRandom(seed)
-  const home = mkdtempSync(path.join(os.tmpdir(), `xdev-fuzz-${seed}-`))
+  const home = mkdtempSync(path.join(os.tmpdir(), `pluribus-fuzz-${seed}-`))
   process.env.DSH_HOME = home
   const ctx = {
     get: () => undefined, effect: fn => fn(), on: () => () => {},
     agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} },
   }
-  const core = new XdevCore(ctx, { deviceName: 'Fuzz', lan: false, dispatchPolicy: 'off' }, { warn() {} })
+  const core = new PluribusCore(ctx, { deviceName: 'Fuzz', lan: false, dispatchPolicy: 'off' }, { warn() {} })
   await core.start()
   t.after(() => { core.stop(); try { rmSync(home, { recursive: true, force: true }) } catch {} })
   core.ensurePeerCard('p1', { name: 'P1' })

@@ -1,25 +1,25 @@
-# xdev relay
+# pluribus relay
 
 The relay is a rendezvous and forwarding service only. It keeps no rooms, messages, or tasks in durable storage.
 
 ## Run
 
 ```sh
-XDEV_RELAY_PORT=8787 XDEV_RELAY_TOKEN=change-me node relay/server.js
+PLURIBUS_RELAY_PORT=8787 PLURIBUS_RELAY_TOKEN=change-me node relay/server.js
 ```
 
 Environment:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `XDEV_RELAY_PORT` | `8787` | Listen port |
-| `XDEV_RELAY_HOST` | `0.0.0.0` | Bind address |
-| `XDEV_RELAY_TOKEN` | empty | Shared token; when set, devices must send it in `hello` |
-| `XDEV_OFFLINE_TTL_MS` | 7 days | Lifetime of an offline peer's queued frame |
-| `XDEV_OFFLINE_MAX` | `500` | Max queued frames per offline peer |
-| `XDEV_MAX_FRAME` | 1 MiB | Max WebSocket payload |
+| `PLURIBUS_RELAY_PORT` | `8787` | Listen port |
+| `PLURIBUS_RELAY_HOST` | `0.0.0.0` | Bind address |
+| `PLURIBUS_RELAY_TOKEN` | empty | Shared token; when set, devices must send it in `hello` |
+| `PLURIBUS_OFFLINE_TTL_MS` | 7 days | Lifetime of an offline peer's queued frame |
+| `PLURIBUS_OFFLINE_MAX` | `500` | Max queued frames per offline peer |
+| `PLURIBUS_MAX_FRAME` | 1 MiB | Max WebSocket payload |
 
-Endpoints: `GET /healthz` and a WebSocket upgrade on `/xdev`. Put Caddy or nginx in front for TLS, and point the plugin's `relayUrl` at `wss://<host>/xdev`.
+Endpoints: `GET /healthz` and a WebSocket upgrade on `/pluribus`. Put Caddy or nginx in front for TLS, and point the plugin's `relayUrl` at `wss://<host>/pluribus`.
 
 ## Notes
 

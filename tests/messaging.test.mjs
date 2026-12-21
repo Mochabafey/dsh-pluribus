@@ -8,11 +8,11 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { XdevCore } from '../src/host/core.js'
+import { PluribusCore } from '../src/host/core.js'
 import { TASK, MSG } from '../src/shared/protocol.js'
 
 function makeCore(t, { policy = 'confirm' } = {}) {
-  const home = mkdtempSync(path.join(os.tmpdir(), 'xdev-msg-test-'))
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-msg-test-'))
   process.env.DSH_HOME = home
   const calls = { create: 0, followup: 0 }
   const ctx = {
@@ -30,7 +30,7 @@ function makeCore(t, { policy = 'confirm' } = {}) {
     agents: { get: () => undefined }, sessions: { get: () => undefined },
     effect(fn) { fn(); return () => {} }, on: () => () => {},
   }
-  const core = new XdevCore(ctx, { deviceName: 'Local', dispatchPolicy: policy, lan: false }, { warn() {} })
+  const core = new PluribusCore(ctx, { deviceName: 'Local', dispatchPolicy: policy, lan: false }, { warn() {} })
   t.after(() => { core.stop(); try { rmSync(home, { recursive: true, force: true }) } catch {} })
   return { core, calls }
 }

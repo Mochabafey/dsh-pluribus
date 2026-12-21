@@ -3,7 +3,7 @@
  *
  * The `dshGo` manifest in package.json declares the capsule/strip/panel slots.
  * When the host has a dsh-go bridge (ctx.dshGo), this registers a *dynamic*
- * panel for id `xdev` that wins over the static views/xdev.json fallback.
+ * panel for id `pluribus` that wins over the static views/pluribus.json fallback.
  * On hosts without the bridge nothing happens (ctx.inject only runs the
  * callback with `dshGo` present).
  */
@@ -48,7 +48,7 @@ export function registerDshGo(ctx, core) {
           v: 1,
           type: 'stack',
           children: [
-            { type: 'text', text: L('跨设备协作 · XDev', 'Cross-device collaboration · XDev') },
+            { type: 'text', text: L('同乐者 · Pluribus', 'Pluribus') },
             {
               type: 'keyValue',
               items: [
@@ -73,7 +73,7 @@ export function registerDshGo(ctx, core) {
         }
       }
 
-      dshGo.panel('xdev', {
+      dshGo.panel('pluribus', {
         view,
         data: (scope, emit) => {
           let stopped = false
@@ -104,6 +104,6 @@ export function registerDshGo(ctx, core) {
       })
     })
   } catch (error) {
-    (ctx.logger || console).warn?.(`[xdev] dshGo panel unavailable: ${error?.message || error}`)
+    (ctx.logger || console).warn?.(`[pluribus] dshGo panel unavailable: ${error?.message || error}`)
   }
 }

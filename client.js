@@ -1,22 +1,22 @@
 /**
- * xdev Client half:
- *  - conversation.view "xdev": room timeline, @ mentions, task cards, room management
+ * pluribus Client half:
+ *  - conversation.view "pluribus": room timeline, @ mentions, task cards, room management
  *  - conversation.session.header.utilities: "加入协作" button (popover: bind to an existing room / new room / unbind)
- * RPC goes through ctx.connection.rpc.call('/api', 'xdev', {method,payload}, signal).
+ * RPC goes through ctx.connection.rpc.call('/api', 'pluribus', {method,payload}, signal).
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-xdev',
+  id: '@local/pluribus',
   factory(require) {
     const React = require('react')
     const h = React.createElement
     const { useState, useEffect, useRef, useCallback } = React
 
-    const NS = 'xdev'
+    const NS = 'pluribus'
     const zh = {
-      'view.xdev': '跨设备',
+      'view.pluribus': '同乐者',
       'header.join': '加入协作',
       'header.joined': '已加入协作',
-      'empty.title': '还没有加入跨设备协作',
+      'empty.title': '还没有加入同乐者协作',
       'empty.hint': '点击下方按钮，把当前会话加入一个房间，与其他设备的 Agent 一起协作。',
       'empty.create': '创建协作房间',
       'empty.pickRoom': '选择已有房间',
@@ -108,14 +108,14 @@ window.__ModuleLoader__.load({
       'global.devices': '设备',
       'global.noPeers': '还没有其他设备上线',
       'global.rooms': '房间',
-      'global.noRooms': '还没有房间。可在任意会话的「跨设备」标签页或「加入协作」创建。',
+      'global.noRooms': '还没有房间。可在任意会话的「同乐者」标签页或「加入协作」创建。',
       'global.members': '{count} 名成员',
       'global.lastSeq': '最新序号 {seq}',
       'global.open': '打开会话',
       'global.markRead': '标为已读',
       'global.unbound': '未绑定本机会话',
       'global.tasks': '任务',
-      'global.noTasks': '还没有跨设备任务',
+      'global.noTasks': '还没有同乐者任务',
       'global.forMe': '发往本机',
       'global.from': '来自 {name}',
       'global.autoRefresh': '每 2 秒自动刷新',
@@ -123,7 +123,7 @@ window.__ModuleLoader__.load({
       'global.active': '进行中',
     }
     const en = {
-      'view.xdev': 'XDev',
+      'view.pluribus': 'Pluribus',
       'header.join': 'Join collaboration',
       'header.joined': 'Joined',
       'empty.title': 'Not in a collaboration room yet',
@@ -218,14 +218,14 @@ window.__ModuleLoader__.load({
       'global.devices': 'Devices',
       'global.noPeers': 'No other devices online yet',
       'global.rooms': 'Rooms',
-      'global.noRooms': 'No rooms yet. Create one from the XDev tab or the Join collaboration button in any conversation.',
+      'global.noRooms': 'No rooms yet. Create one from the Pluribus tab or the Join collaboration button in any conversation.',
       'global.members': '{count} members',
       'global.lastSeq': 'last seq {seq}',
       'global.open': 'Open session',
       'global.markRead': 'Mark read',
       'global.unbound': 'Not bound to a local session',
       'global.tasks': 'Tasks',
-      'global.noTasks': 'No cross-device tasks yet',
+      'global.noTasks': 'No Pluribus tasks yet',
       'global.forMe': 'For this device',
       'global.from': 'from {name}',
       'global.autoRefresh': 'Refreshes every 2s',
@@ -234,129 +234,129 @@ window.__ModuleLoader__.load({
     }
 
     const css = `
-.xdev-root { display:flex; flex-direction:column; height:100%; min-height:0; color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-base); font-size:13px; }
-.xdev-top { display:flex; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--dsw-alias-border-l1); flex-wrap:wrap; }
-.xdev-title { font-weight:600; font-size:14px; margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.xdev-btn { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:4px; height:36px; padding:0 14px; border:none; border-radius:var(--dsw-radius-md); cursor:pointer; font-size:14px; line-height:22px; color:var(--dsw-alias-label-primary); background:transparent; box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l3); }
-.xdev-btn:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
-.xdev-btn:active:not(:disabled) { background:var(--dsw-alias-interactive-bg-active); }
-.xdev-btn:disabled { cursor:not-allowed; opacity:0.4; }
-.xdev-btn.primary { background:var(--dsw-alias-button-primary-fill); box-shadow:none; color:var(--dsw-alias-label-primary-foreground); }
-.xdev-btn.primary:hover:not(:disabled) { background:var(--dsw-alias-button-primary-hover); }
-.xdev-btn.sm { height:28px; padding:0 10px; font-size:12px; line-height:18px; border-radius:var(--dsw-radius-sm); }
-.xdev-select { height:32px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); border:0.5px solid var(--dsw-alias-border-l4); border-radius:var(--dsw-radius-md); padding:0 8px; font-size:12px; max-width:240px; }
-.xdev-select:focus-visible, .xdev-textarea:focus-visible, .xdev-input:focus-visible, .xdev-btn:focus-visible, .xdev-header-btn:focus-visible, .xdev-menu-item:focus-visible, .xdev-check input:focus-visible, .xdev-global-link:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
-.xdev-body { flex:1; min-height:0; display:flex; }
-.xdev-main { flex:1; min-width:0; display:flex; flex-direction:column; }
-.xdev-list { flex:1; min-height:0; overflow:auto; padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
-.xdev-empty { padding:28px 16px; text-align:center; color:var(--dsw-alias-label-secondary); display:flex; flex-direction:column; gap:8px; align-items:center; }
-.xdev-empty .xdev-panel { width:100%; max-width:440px; box-sizing:border-box; text-align:left; border:0.5px solid var(--dsw-alias-border-l3); border-radius:var(--dsw-radius-md); }
-.xdev-empty .xdev-panel .xdev-label { color:var(--dsw-alias-label-secondary); }
-.xdev-msg { display:flex; flex-direction:column; gap:2px; max-width:88%; }
-.xdev-msg.self { align-self:flex-end; align-items:flex-end; }
-.xdev-meta { font-size:11px; color:var(--dsw-alias-label-secondary); display:flex; gap:6px; flex-wrap:wrap; }
-.xdev-bubble { padding:6px 10px; border-radius:10px; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l1); white-space:pre-wrap; word-break:break-word; }
-.xdev-msg.self .xdev-bubble { background:var(--dsw-alias-bg-layer-2); }
-.xdev-msg.system { align-self:center; max-width:100%; }
-.xdev-msg.system .xdev-bubble { background:transparent; border:none; color:var(--dsw-alias-label-secondary); font-size:11px; padding:0; }
-.xdev-msg.agent .xdev-bubble { border-color:var(--dsw-alias-brand-primary); }
-.xdev-task { border:1px solid var(--dsw-alias-border-l2); border-radius:10px; padding:8px 10px; background:var(--dsw-alias-bg-layer-1); display:flex; flex-direction:column; gap:4px; }
-.xdev-task-head { display:flex; align-items:center; gap:6px; font-weight:600; }
-.xdev-tag { font-size:10px; padding:1px 6px; border-radius:999px; border:1px solid var(--dsw-alias-border-l2); color:var(--dsw-alias-label-secondary); }
-.xdev-tag.running { border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-brand-primary); }
-.xdev-tag.done { border-color:var(--dsw-alias-state-success-primary); color:var(--dsw-alias-state-success-primary); }
-.xdev-tag.failed, .xdev-tag.rejected { border-color:var(--dsw-alias-state-error-primary); color:var(--dsw-alias-state-error-primary); }
-.xdev-tag.awaiting-confirm { border-color:var(--dsw-alias-state-warn-primary); color:var(--dsw-alias-state-warn-primary); }
-.xdev-tag.lan { border-color:var(--dsw-alias-state-success-primary); color:var(--dsw-alias-state-success-primary); }
-.xdev-tag.relay { border-color:var(--dsw-alias-state-warn-label); color:var(--dsw-alias-state-warn-label); }
-.xdev-tag.unread { border-color:var(--dsw-alias-state-business-primary); color:var(--dsw-alias-state-business-primary); }
-.xdev-composer { display:flex; gap:8px; align-items:flex-end; padding:8px 12px; border-top:1px solid var(--dsw-alias-border-l1); }
-.xdev-textarea { flex:1; min-height:36px; max-height:120px; resize:vertical; border:0.5px solid var(--dsw-alias-border-l4); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); padding:8px 10px; font:inherit; font-size:14px; line-height:22px; }
-.xdev-textarea::placeholder { color:var(--dsw-alias-label-tertiary); }
-.xdev-input { box-sizing:border-box; width:100%; height:32px; border:0.5px solid var(--dsw-alias-border-l4); border-radius:var(--dsw-radius-sm); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); padding:0 8px; font:inherit; font-size:13px; line-height:20px; }
-.xdev-input::placeholder, .xdev-goal::placeholder { color:var(--dsw-alias-label-tertiary); }
-.xdev-goal { width:100%; box-sizing:border-box; min-height:52px; font-size:13px; line-height:20px; resize:vertical; }
-.xdev-side { width:240px; border-left:1px solid var(--dsw-alias-border-l1); padding:10px 12px; overflow:auto; display:flex; flex-direction:column; gap:12px; }
-.xdev-section-title { font-size:11px; text-transform:uppercase; letter-spacing:0.04em; color:var(--dsw-alias-label-secondary); margin-bottom:4px; }
-.xdev-row { display:flex; align-items:center; gap:6px; padding:3px 0; font-size:12px; flex-wrap:wrap; }
-.xdev-dot { width:7px; height:7px; border-radius:50%; background:var(--dsw-alias-state-idle-primary); flex:none; }
-.xdev-dot.on { background:var(--dsw-alias-state-success-primary); }
-.xdev-muted { color:var(--dsw-alias-label-secondary); font-size:11px; }
-.xdev-switch { width:34px; height:20px; padding:2px; border:none; border-radius:999px; background:var(--dsw-alias-bg-layer-2); display:inline-flex; align-items:center; cursor:pointer; flex:none; box-sizing:border-box; }
-.xdev-switch.on { background:var(--dsw-alias-button-primary-fill); }
-.xdev-switch-knob { width:16px; height:16px; border-radius:50%; background:var(--dsw-alias-bg-layer-3); transition:transform .12s ease; display:block; }
-.xdev-switch.on .xdev-switch-knob { transform:translateX(14px); }
-.xdev-switch:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
-.xdev-header-btn { display:inline-flex; align-items:center; gap:4px; height:28px; max-width:280px; padding:0 10px; border:none; border-radius:var(--dsw-radius-sm); background:transparent; color:var(--dsw-alias-label-primary); font-size:12px; line-height:18px; cursor:pointer; box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.xdev-header-btn-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.xdev-header-btn:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
-.xdev-header-btn:active:not(:disabled) { background:var(--dsw-alias-interactive-bg-active); }
-.xdev-header-btn:disabled { cursor:default; opacity:0.7; }
-.xdev-pop { position:relative; display:inline-flex; align-items:center; }
-.xdev-backdrop { position:fixed; inset:0; z-index:1099; }
-.xdev-menu { position:absolute; top:calc(100% + 4px); right:0; z-index:1100; box-sizing:border-box; min-width:220px; max-width:320px; max-height:360px; overflow:auto; padding:4px; display:flex; flex-direction:column; gap:0; border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-3); box-shadow:var(--dsw-elevation-prominent, 0 3px 8px rgba(0,0,0,0.08), 0 0 20px rgba(0,0,0,0.06)); }
-.xdev-menu-title { padding:6px 8px 4px; font-size:11px; color:var(--dsw-alias-label-secondary); }
-.xdev-menu-item { display:flex; align-items:center; gap:6px; width:100%; box-sizing:border-box; min-height:34px; padding:6px 8px; border:none; border-radius:var(--dsw-radius-md); background:transparent; cursor:pointer; font-size:13px; line-height:20px; color:var(--dsw-alias-label-primary); text-align:left; }
-.xdev-menu-item:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
-.xdev-menu-item.active { font-weight:600; }
-.xdev-menu-item-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.xdev-menu-item-meta { flex:none; font-size:11px; color:var(--dsw-alias-label-secondary); }
-.xdev-menu-check { flex:none; color:var(--dsw-alias-state-business-primary); }
-.xdev-menu-empty { padding:6px 8px; }
-.xdev-menu-sep { height:0.5px; margin:3px 0; background:var(--dsw-alias-border-l2); flex:none; }
-.xdev-panel { display:flex; flex-direction:column; gap:8px; padding:10px 12px; border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); }
-.xdev-field { display:flex; flex-direction:column; gap:4px; }
-.xdev-label { font-size:11px; color:var(--dsw-alias-label-secondary); }
-.xdev-checks { display:flex; flex-direction:column; gap:2px; max-height:140px; overflow:auto; }
-.xdev-check { display:flex; align-items:center; gap:6px; padding:3px 0; font-size:12px; cursor:pointer; }
-.xdev-check input { margin:0; accent-color:var(--dsw-alias-state-business-primary); }
-.xdev-panel-actions { display:flex; gap:6px; align-items:center; }
-.xdev-lan-addr { margin:0; }
-.xdev-code { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12px; padding:2px 6px; border-radius:var(--dsw-radius-sm); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); user-select:text; cursor:text; }
-.xdev-global { height:100%; min-height:0; overflow:auto; box-sizing:border-box; padding:0 clamp(20px, 4vw, 48px) 48px; color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-base); font-size:13px; }
-.xdev-global-inner { max-width:960px; margin:0 auto; display:flex; flex-direction:column; gap:16px; }
-.xdev-global-head { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px; padding-top:28px; }
-html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--dsh-frame-top-clearance, 0px)); }
-.xdev-global-title { margin:0; font-size:20px; line-height:28px; font-weight:500; }
-.xdev-global-sub { margin:4px 0 0; font-size:13px; line-height:20px; color:var(--dsw-alias-label-secondary); }
-.xdev-global-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.xdev-global-grid { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.4fr); gap:16px; align-items:start; }
-.xdev-global-card { min-width:0; box-sizing:border-box; display:flex; flex-direction:column; gap:8px; padding:14px 16px; border:0.5px solid var(--dsw-alias-border-l3); border-radius:var(--dsw-radius-lg); background:var(--dsw-alias-bg-layer-1); }
-.xdev-global-cardhead { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-.xdev-global-cardtitle { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:600; }
-.xdev-global-count { font-size:11px; font-weight:400; color:var(--dsw-alias-label-secondary); }
-.xdev-global-kv { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; line-height:18px; }
-.xdev-global-key { flex:none; min-width:56px; color:var(--dsw-alias-label-secondary); }
-.xdev-global-addrs { display:flex; flex-wrap:wrap; gap:4px; }
-.xdev-global-hint { line-height:16px; }
-.xdev-global-subhead { margin-top:4px; padding-top:8px; border-top:0.5px solid var(--dsw-alias-border-l1); font-size:11px; text-transform:uppercase; letter-spacing:0.04em; color:var(--dsw-alias-label-secondary); }
-.xdev-global-device { display:flex; align-items:center; gap:6px; padding:4px 0; font-size:12px; }
-.xdev-global-devicename { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.xdev-global-room { display:flex; flex-direction:column; gap:3px; padding:8px 10px; border:0.5px solid var(--dsw-alias-border-l1); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-base); }
-.xdev-global-roomhead { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-.xdev-global-roomtitle { font-size:13px; font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-right:auto; }
-.xdev-global-last { display:flex; align-items:baseline; gap:8px; min-width:0; font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); }
-.xdev-global-lasttext { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.xdev-global-roommeta { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:11px; color:var(--dsw-alias-label-secondary); }
-.xdev-global-link { border:none; background:transparent; padding:0; border-radius:var(--dsw-radius-sm); color:var(--dsw-alias-state-business-primary); font:inherit; font-size:12px; line-height:18px; cursor:pointer; }
-.xdev-global-link:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); text-decoration:underline; }
-.xdev-global-link:disabled { cursor:default; opacity:0.5; }
-.xdev-global-empty { padding:6px 0; font-size:12px; color:var(--dsw-alias-label-secondary); }
-.xdev-global-tasks { display:flex; flex-direction:column; gap:10px; }
-.xdev-global-task { display:flex; flex-direction:column; gap:4px; }
-.xdev-global-taskmeta { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:11px; color:var(--dsw-alias-label-secondary); }
-.xdev-global-error { font-size:12px; color:var(--dsw-alias-state-error-primary); }
-.xdev-global-sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
-@media (max-width: 900px) { .xdev-global-grid { grid-template-columns:minmax(0, 1fr); } }
-@media (max-width: 760px) { .xdev-side { display:none; } .xdev-msg { max-width:96%; } }
+.pluribus-root { display:flex; flex-direction:column; height:100%; min-height:0; color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-base); font-size:13px; }
+.pluribus-top { display:flex; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--dsw-alias-border-l1); flex-wrap:wrap; }
+.pluribus-title { font-weight:600; font-size:14px; margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pluribus-btn { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:4px; height:36px; padding:0 14px; border:none; border-radius:var(--dsw-radius-md); cursor:pointer; font-size:14px; line-height:22px; color:var(--dsw-alias-label-primary); background:transparent; box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l3); }
+.pluribus-btn:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
+.pluribus-btn:active:not(:disabled) { background:var(--dsw-alias-interactive-bg-active); }
+.pluribus-btn:disabled { cursor:not-allowed; opacity:0.4; }
+.pluribus-btn.primary { background:var(--dsw-alias-button-primary-fill); box-shadow:none; color:var(--dsw-alias-label-primary-foreground); }
+.pluribus-btn.primary:hover:not(:disabled) { background:var(--dsw-alias-button-primary-hover); }
+.pluribus-btn.sm { height:28px; padding:0 10px; font-size:12px; line-height:18px; border-radius:var(--dsw-radius-sm); }
+.pluribus-select { height:32px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); border:0.5px solid var(--dsw-alias-border-l4); border-radius:var(--dsw-radius-md); padding:0 8px; font-size:12px; max-width:240px; }
+.pluribus-select:focus-visible, .pluribus-textarea:focus-visible, .pluribus-input:focus-visible, .pluribus-btn:focus-visible, .pluribus-header-btn:focus-visible, .pluribus-menu-item:focus-visible, .pluribus-check input:focus-visible, .pluribus-global-link:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
+.pluribus-body { flex:1; min-height:0; display:flex; }
+.pluribus-main { flex:1; min-width:0; display:flex; flex-direction:column; }
+.pluribus-list { flex:1; min-height:0; overflow:auto; padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
+.pluribus-empty { padding:28px 16px; text-align:center; color:var(--dsw-alias-label-secondary); display:flex; flex-direction:column; gap:8px; align-items:center; }
+.pluribus-empty .pluribus-panel { width:100%; max-width:440px; box-sizing:border-box; text-align:left; border:0.5px solid var(--dsw-alias-border-l3); border-radius:var(--dsw-radius-md); }
+.pluribus-empty .pluribus-panel .pluribus-label { color:var(--dsw-alias-label-secondary); }
+.pluribus-msg { display:flex; flex-direction:column; gap:2px; max-width:88%; }
+.pluribus-msg.self { align-self:flex-end; align-items:flex-end; }
+.pluribus-meta { font-size:11px; color:var(--dsw-alias-label-secondary); display:flex; gap:6px; flex-wrap:wrap; }
+.pluribus-bubble { padding:6px 10px; border-radius:10px; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l1); white-space:pre-wrap; word-break:break-word; }
+.pluribus-msg.self .pluribus-bubble { background:var(--dsw-alias-bg-layer-2); }
+.pluribus-msg.system { align-self:center; max-width:100%; }
+.pluribus-msg.system .pluribus-bubble { background:transparent; border:none; color:var(--dsw-alias-label-secondary); font-size:11px; padding:0; }
+.pluribus-msg.agent .pluribus-bubble { border-color:var(--dsw-alias-brand-primary); }
+.pluribus-task { border:1px solid var(--dsw-alias-border-l2); border-radius:10px; padding:8px 10px; background:var(--dsw-alias-bg-layer-1); display:flex; flex-direction:column; gap:4px; }
+.pluribus-task-head { display:flex; align-items:center; gap:6px; font-weight:600; }
+.pluribus-tag { font-size:10px; padding:1px 6px; border-radius:999px; border:1px solid var(--dsw-alias-border-l2); color:var(--dsw-alias-label-secondary); }
+.pluribus-tag.running { border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-brand-primary); }
+.pluribus-tag.done { border-color:var(--dsw-alias-state-success-primary); color:var(--dsw-alias-state-success-primary); }
+.pluribus-tag.failed, .pluribus-tag.rejected { border-color:var(--dsw-alias-state-error-primary); color:var(--dsw-alias-state-error-primary); }
+.pluribus-tag.awaiting-confirm { border-color:var(--dsw-alias-state-warn-primary); color:var(--dsw-alias-state-warn-primary); }
+.pluribus-tag.lan { border-color:var(--dsw-alias-state-success-primary); color:var(--dsw-alias-state-success-primary); }
+.pluribus-tag.relay { border-color:var(--dsw-alias-state-warn-label); color:var(--dsw-alias-state-warn-label); }
+.pluribus-tag.unread { border-color:var(--dsw-alias-state-business-primary); color:var(--dsw-alias-state-business-primary); }
+.pluribus-composer { display:flex; gap:8px; align-items:flex-end; padding:8px 12px; border-top:1px solid var(--dsw-alias-border-l1); }
+.pluribus-textarea { flex:1; min-height:36px; max-height:120px; resize:vertical; border:0.5px solid var(--dsw-alias-border-l4); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); padding:8px 10px; font:inherit; font-size:14px; line-height:22px; }
+.pluribus-textarea::placeholder { color:var(--dsw-alias-label-tertiary); }
+.pluribus-input { box-sizing:border-box; width:100%; height:32px; border:0.5px solid var(--dsw-alias-border-l4); border-radius:var(--dsw-radius-sm); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); padding:0 8px; font:inherit; font-size:13px; line-height:20px; }
+.pluribus-input::placeholder, .pluribus-goal::placeholder { color:var(--dsw-alias-label-tertiary); }
+.pluribus-goal { width:100%; box-sizing:border-box; min-height:52px; font-size:13px; line-height:20px; resize:vertical; }
+.pluribus-side { width:240px; border-left:1px solid var(--dsw-alias-border-l1); padding:10px 12px; overflow:auto; display:flex; flex-direction:column; gap:12px; }
+.pluribus-section-title { font-size:11px; text-transform:uppercase; letter-spacing:0.04em; color:var(--dsw-alias-label-secondary); margin-bottom:4px; }
+.pluribus-row { display:flex; align-items:center; gap:6px; padding:3px 0; font-size:12px; flex-wrap:wrap; }
+.pluribus-dot { width:7px; height:7px; border-radius:50%; background:var(--dsw-alias-state-idle-primary); flex:none; }
+.pluribus-dot.on { background:var(--dsw-alias-state-success-primary); }
+.pluribus-muted { color:var(--dsw-alias-label-secondary); font-size:11px; }
+.pluribus-switch { width:34px; height:20px; padding:2px; border:none; border-radius:999px; background:var(--dsw-alias-bg-layer-2); display:inline-flex; align-items:center; cursor:pointer; flex:none; box-sizing:border-box; }
+.pluribus-switch.on { background:var(--dsw-alias-button-primary-fill); }
+.pluribus-switch-knob { width:16px; height:16px; border-radius:50%; background:var(--dsw-alias-bg-layer-3); transition:transform .12s ease; display:block; }
+.pluribus-switch.on .pluribus-switch-knob { transform:translateX(14px); }
+.pluribus-switch:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
+.pluribus-header-btn { display:inline-flex; align-items:center; gap:4px; height:28px; max-width:280px; padding:0 10px; border:none; border-radius:var(--dsw-radius-sm); background:transparent; color:var(--dsw-alias-label-primary); font-size:12px; line-height:18px; cursor:pointer; box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pluribus-header-btn-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pluribus-header-btn:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
+.pluribus-header-btn:active:not(:disabled) { background:var(--dsw-alias-interactive-bg-active); }
+.pluribus-header-btn:disabled { cursor:default; opacity:0.7; }
+.pluribus-pop { position:relative; display:inline-flex; align-items:center; }
+.pluribus-backdrop { position:fixed; inset:0; z-index:1099; }
+.pluribus-menu { position:absolute; top:calc(100% + 4px); right:0; z-index:1100; box-sizing:border-box; min-width:220px; max-width:320px; max-height:360px; overflow:auto; padding:4px; display:flex; flex-direction:column; gap:0; border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-3); box-shadow:var(--dsw-elevation-prominent, 0 3px 8px rgba(0,0,0,0.08), 0 0 20px rgba(0,0,0,0.06)); }
+.pluribus-menu-title { padding:6px 8px 4px; font-size:11px; color:var(--dsw-alias-label-secondary); }
+.pluribus-menu-item { display:flex; align-items:center; gap:6px; width:100%; box-sizing:border-box; min-height:34px; padding:6px 8px; border:none; border-radius:var(--dsw-radius-md); background:transparent; cursor:pointer; font-size:13px; line-height:20px; color:var(--dsw-alias-label-primary); text-align:left; }
+.pluribus-menu-item:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
+.pluribus-menu-item.active { font-weight:600; }
+.pluribus-menu-item-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pluribus-menu-item-meta { flex:none; font-size:11px; color:var(--dsw-alias-label-secondary); }
+.pluribus-menu-check { flex:none; color:var(--dsw-alias-state-business-primary); }
+.pluribus-menu-empty { padding:6px 8px; }
+.pluribus-menu-sep { height:0.5px; margin:3px 0; background:var(--dsw-alias-border-l2); flex:none; }
+.pluribus-panel { display:flex; flex-direction:column; gap:8px; padding:10px 12px; border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); }
+.pluribus-field { display:flex; flex-direction:column; gap:4px; }
+.pluribus-label { font-size:11px; color:var(--dsw-alias-label-secondary); }
+.pluribus-checks { display:flex; flex-direction:column; gap:2px; max-height:140px; overflow:auto; }
+.pluribus-check { display:flex; align-items:center; gap:6px; padding:3px 0; font-size:12px; cursor:pointer; }
+.pluribus-check input { margin:0; accent-color:var(--dsw-alias-state-business-primary); }
+.pluribus-panel-actions { display:flex; gap:6px; align-items:center; }
+.pluribus-lan-addr { margin:0; }
+.pluribus-code { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12px; padding:2px 6px; border-radius:var(--dsw-radius-sm); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); user-select:text; cursor:text; }
+.pluribus-global { height:100%; min-height:0; overflow:auto; box-sizing:border-box; padding:0 clamp(20px, 4vw, 48px) 48px; color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-base); font-size:13px; }
+.pluribus-global-inner { max-width:960px; margin:0 auto; display:flex; flex-direction:column; gap:16px; }
+.pluribus-global-head { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px; padding-top:28px; }
+html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var(--dsh-frame-top-clearance, 0px)); }
+.pluribus-global-title { margin:0; font-size:20px; line-height:28px; font-weight:500; }
+.pluribus-global-sub { margin:4px 0 0; font-size:13px; line-height:20px; color:var(--dsw-alias-label-secondary); }
+.pluribus-global-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.pluribus-global-grid { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.4fr); gap:16px; align-items:start; }
+.pluribus-global-card { min-width:0; box-sizing:border-box; display:flex; flex-direction:column; gap:8px; padding:14px 16px; border:0.5px solid var(--dsw-alias-border-l3); border-radius:var(--dsw-radius-lg); background:var(--dsw-alias-bg-layer-1); }
+.pluribus-global-cardhead { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.pluribus-global-cardtitle { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:600; }
+.pluribus-global-count { font-size:11px; font-weight:400; color:var(--dsw-alias-label-secondary); }
+.pluribus-global-kv { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; line-height:18px; }
+.pluribus-global-key { flex:none; min-width:56px; color:var(--dsw-alias-label-secondary); }
+.pluribus-global-addrs { display:flex; flex-wrap:wrap; gap:4px; }
+.pluribus-global-hint { line-height:16px; }
+.pluribus-global-subhead { margin-top:4px; padding-top:8px; border-top:0.5px solid var(--dsw-alias-border-l1); font-size:11px; text-transform:uppercase; letter-spacing:0.04em; color:var(--dsw-alias-label-secondary); }
+.pluribus-global-device { display:flex; align-items:center; gap:6px; padding:4px 0; font-size:12px; }
+.pluribus-global-devicename { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pluribus-global-room { display:flex; flex-direction:column; gap:3px; padding:8px 10px; border:0.5px solid var(--dsw-alias-border-l1); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-base); }
+.pluribus-global-roomhead { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.pluribus-global-roomtitle { font-size:13px; font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-right:auto; }
+.pluribus-global-last { display:flex; align-items:baseline; gap:8px; min-width:0; font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); }
+.pluribus-global-lasttext { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pluribus-global-roommeta { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:11px; color:var(--dsw-alias-label-secondary); }
+.pluribus-global-link { border:none; background:transparent; padding:0; border-radius:var(--dsw-radius-sm); color:var(--dsw-alias-state-business-primary); font:inherit; font-size:12px; line-height:18px; cursor:pointer; }
+.pluribus-global-link:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); text-decoration:underline; }
+.pluribus-global-link:disabled { cursor:default; opacity:0.5; }
+.pluribus-global-empty { padding:6px 0; font-size:12px; color:var(--dsw-alias-label-secondary); }
+.pluribus-global-tasks { display:flex; flex-direction:column; gap:10px; }
+.pluribus-global-task { display:flex; flex-direction:column; gap:4px; }
+.pluribus-global-taskmeta { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:11px; color:var(--dsw-alias-label-secondary); }
+.pluribus-global-error { font-size:12px; color:var(--dsw-alias-state-error-primary); }
+.pluribus-global-sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
+@media (max-width: 900px) { .pluribus-global-grid { grid-template-columns:minmax(0, 1fr); } }
+@media (max-width: 760px) { .pluribus-side { display:none; } .pluribus-msg { max-width:96%; } }
 `
 
     function call(ctx, method, payload, signal) {
       const conn = ctx.connection || ctx.get?.('connection')
       if (!conn?.rpc?.call) return Promise.reject(new Error('connection rpc unavailable'))
-      return conn.rpc.call('/api', 'xdev', { method, payload }, signal).then((result) => {
+      return conn.rpc.call('/api', 'pluribus', { method, payload }, signal).then((result) => {
         if (result && result.ok === true) return result.value
-        const message = result?.error?.message || 'xdev call failed'
+        const message = result?.error?.message || 'pluribus call failed'
         const err = new Error(message)
         err.code = result?.error?.code
         throw err
@@ -581,22 +581,22 @@ html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--d
 
     function TaskCard({ task, t, onConfirm, onDeny, onCancel, canAct = true, busy = false }) {
       const active = !['done', 'failed', 'cancelled', 'rejected'].includes(task.status)
-      return h('div', { className: 'xdev-task' },
-        h('div', { className: 'xdev-task-head' },
+      return h('div', { className: 'pluribus-task' },
+        h('div', { className: 'pluribus-task-head' },
           h('span', null, task.instruction ? (task.instruction.length > 60 ? `${task.instruction.slice(0, 60)}…` : task.instruction) : '任务'),
-          h('span', { className: `xdev-tag ${task.status}` }, statusLabel(t, task.status)),
+          h('span', { className: `pluribus-tag ${task.status}` }, statusLabel(t, task.status)),
         ),
-        task.result?.text ? h('div', { className: 'xdev-bubble' }, task.result.text) : null,
-        task.error?.message ? h('div', { className: 'xdev-muted' }, task.error.message) : null,
+        task.result?.text ? h('div', { className: 'pluribus-bubble' }, task.result.text) : null,
+        task.error?.message ? h('div', { className: 'pluribus-muted' }, task.error.message) : null,
         canAct ? h('div', { style: { display: 'flex', gap: '6px', marginTop: '4px' } },
-          task.status === 'awaiting-confirm' ? h('button', { className: 'xdev-btn sm primary', disabled: busy, onClick: () => onConfirm(task.id) }, t('task.confirm')) : null,
-          task.status === 'awaiting-confirm' ? h('button', { className: 'xdev-btn sm', disabled: busy, onClick: () => onDeny(task.id) }, t('task.deny')) : null,
-          active && task.status !== 'awaiting-confirm' ? h('button', { className: 'xdev-btn sm', disabled: busy, onClick: () => onCancel(task.id) }, t('task.cancel')) : null,
+          task.status === 'awaiting-confirm' ? h('button', { className: 'pluribus-btn sm primary', disabled: busy, onClick: () => onConfirm(task.id) }, t('task.confirm')) : null,
+          task.status === 'awaiting-confirm' ? h('button', { className: 'pluribus-btn sm', disabled: busy, onClick: () => onDeny(task.id) }, t('task.deny')) : null,
+          active && task.status !== 'awaiting-confirm' ? h('button', { className: 'pluribus-btn sm', disabled: busy, onClick: () => onCancel(task.id) }, t('task.cancel')) : null,
         ) : null,
       )
     }
 
-    function XdevView(props) {
+    function PluribusView(props) {
       const { sessionId, t, ctx } = props
       const [state, setState] = useState({ status: null, rooms: [], peers: [], tasks: [], binding: null, messages: [] })
       const [roomId, setRoomId] = useState(null)
@@ -777,40 +777,40 @@ html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--d
       const candidates = inviteCandidates(state.peers, panel === 'new' ? null : room, state.status?.deviceId)
 
       const renderNewRoomPanel = () => h('div', {
-        className: 'xdev-panel', role: 'group', 'aria-label': t('room.manage.new'),
+        className: 'pluribus-panel', role: 'group', 'aria-label': t('room.manage.new'),
         onKeyDown: e => { if (e.key === 'Escape') setPanel(null) },
       },
-        h('label', { className: 'xdev-field' },
-          h('span', { className: 'xdev-label' }, t('room.new.title')),
+        h('label', { className: 'pluribus-field' },
+          h('span', { className: 'pluribus-label' }, t('room.new.title')),
           h('input', {
-            className: 'xdev-input', value: draft.title, placeholder: t('room.new.titlePlaceholder'), autoFocus: true,
+            className: 'pluribus-input', value: draft.title, placeholder: t('room.new.titlePlaceholder'), autoFocus: true,
             onChange: e => setDraft(d => ({ ...d, title: e.target.value })),
             onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); submitPanel() } },
           }),
         ),
-        h('label', { className: 'xdev-field' },
-          h('span', { className: 'xdev-label' }, t('room.new.goal')),
+        h('label', { className: 'pluribus-field' },
+          h('span', { className: 'pluribus-label' }, t('room.new.goal')),
           h('textarea', {
-            className: 'xdev-textarea xdev-goal', rows: 2, value: draft.goal, placeholder: t('room.new.goalPlaceholder'),
+            className: 'pluribus-textarea pluribus-goal', rows: 2, value: draft.goal, placeholder: t('room.new.goalPlaceholder'),
             onChange: e => setDraft(d => ({ ...d, goal: e.target.value })),
           }),
         ),
-        h('div', { className: 'xdev-field' },
-          h('span', { className: 'xdev-label' }, t('room.new.members')),
-          candidates.length === 0 ? h('div', { className: 'xdev-muted' }, t('room.invite.empty'))
-            : h('div', { className: 'xdev-checks' }, candidates.map(p => h('label', { key: p.deviceId, className: 'xdev-check' },
+        h('div', { className: 'pluribus-field' },
+          h('span', { className: 'pluribus-label' }, t('room.new.members')),
+          candidates.length === 0 ? h('div', { className: 'pluribus-muted' }, t('room.invite.empty'))
+            : h('div', { className: 'pluribus-checks' }, candidates.map(p => h('label', { key: p.deviceId, className: 'pluribus-check' },
               h('input', {
                 type: 'checkbox', checked: (draft.members || []).includes(p.deviceId),
                 onChange: () => setDraft(d => ({ ...d, members: toggleId(d.members || [], p.deviceId) })),
               }),
               h('span', null, p.name || p.deviceId),
-              p.transport === 'lan' ? h('span', { className: 'xdev-tag lan' }, t('transport.lan')) : null,
-              p.transport === 'relay' ? h('span', { className: 'xdev-tag relay' }, t('transport.relay')) : null,
+              p.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
+              p.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
             ))),
         ),
-        h('div', { className: 'xdev-panel-actions' },
-          h('button', { className: 'xdev-btn sm primary', disabled: busy, onClick: submitPanel }, t('room.new.submit')),
-          h('button', { className: 'xdev-btn sm', onClick: () => setPanel(null) }, t('room.cancel')),
+        h('div', { className: 'pluribus-panel-actions' },
+          h('button', { className: 'pluribus-btn sm primary', disabled: busy, onClick: submitPanel }, t('room.new.submit')),
+          h('button', { className: 'pluribus-btn sm', onClick: () => setPanel(null) }, t('room.cancel')),
         ),
       )
 
@@ -818,104 +818,104 @@ html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--d
         if (!panel) return null
         if (panel === 'new') return renderNewRoomPanel()
         return h('div', {
-          className: 'xdev-panel', role: 'group',
+          className: 'pluribus-panel', role: 'group',
           'aria-label': panel === 'rename' ? t('room.manage.rename') : t('room.manage.invite'),
           onKeyDown: e => { if (e.key === 'Escape') setPanel(null) },
         },
-          panel === 'rename' ? h('label', { className: 'xdev-field' },
-            h('span', { className: 'xdev-label' }, t('room.new.title')),
+          panel === 'rename' ? h('label', { className: 'pluribus-field' },
+            h('span', { className: 'pluribus-label' }, t('room.new.title')),
             h('input', {
-              className: 'xdev-input', value: draft.title, placeholder: t('room.new.titlePlaceholder'), autoFocus: true,
+              className: 'pluribus-input', value: draft.title, placeholder: t('room.new.titlePlaceholder'), autoFocus: true,
               onChange: e => setDraft(d => ({ ...d, title: e.target.value })),
               onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); submitPanel() } },
             }),
           ) : null,
-          panel === 'rename' ? h('label', { className: 'xdev-field' },
-            h('span', { className: 'xdev-label' }, t('room.new.goal')),
+          panel === 'rename' ? h('label', { className: 'pluribus-field' },
+            h('span', { className: 'pluribus-label' }, t('room.new.goal')),
             h('textarea', {
-              className: 'xdev-textarea xdev-goal', rows: 2, value: draft.goal, placeholder: t('room.new.goalPlaceholder'),
+              className: 'pluribus-textarea pluribus-goal', rows: 2, value: draft.goal, placeholder: t('room.new.goalPlaceholder'),
               onChange: e => setDraft(d => ({ ...d, goal: e.target.value })),
             }),
           ) : null,
-          panel === 'invite' ? h('div', { className: 'xdev-field' },
-            h('span', { className: 'xdev-label' }, t('room.invite.title')),
-            candidates.length === 0 ? h('div', { className: 'xdev-muted' }, t('room.invite.empty'))
-              : h('div', { className: 'xdev-checks' }, candidates.map(p => h('label', { key: p.deviceId, className: 'xdev-check' },
+          panel === 'invite' ? h('div', { className: 'pluribus-field' },
+            h('span', { className: 'pluribus-label' }, t('room.invite.title')),
+            candidates.length === 0 ? h('div', { className: 'pluribus-muted' }, t('room.invite.empty'))
+              : h('div', { className: 'pluribus-checks' }, candidates.map(p => h('label', { key: p.deviceId, className: 'pluribus-check' },
                 h('input', {
                   type: 'checkbox', checked: (draft.members || []).includes(p.deviceId),
                   onChange: () => setDraft(d => ({ ...d, members: toggleId(d.members || [], p.deviceId) })),
                 }),
                 h('span', null, p.name || p.deviceId),
-                p.transport === 'lan' ? h('span', { className: 'xdev-tag lan' }, t('transport.lan')) : null,
-                p.transport === 'relay' ? h('span', { className: 'xdev-tag relay' }, t('transport.relay')) : null,
+                p.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
+                p.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
               ))),
           ) : null,
-          h('div', { className: 'xdev-panel-actions' },
+          h('div', { className: 'pluribus-panel-actions' },
             h('button', {
-              className: 'xdev-btn sm primary',
+              className: 'pluribus-btn sm primary',
               disabled: busy || (panel === 'rename' && !draft.title.trim()) || (panel === 'invite' && !(draft.members || []).length),
               onClick: submitPanel,
             }, panel === 'rename' ? t('room.rename.submit') : t('room.invite.submit')),
-            h('button', { className: 'xdev-btn sm', onClick: () => setPanel(null) }, t('room.cancel')),
+            h('button', { className: 'pluribus-btn sm', onClick: () => setPanel(null) }, t('room.cancel')),
           ),
         )
       }
 
       if (!roomId && !loading) {
-        return h('div', { className: 'xdev-root' },
+        return h('div', { className: 'pluribus-root' },
           h('style', null, css),
-          h('div', { className: 'xdev-empty' },
+          h('div', { className: 'pluribus-empty' },
             h('div', { style: { fontWeight: 600, fontSize: '15px' } }, t('empty.title')),
             h('div', null, t('empty.hint')),
-            panel === 'new' ? renderNewRoomPanel() : h('button', { className: 'xdev-btn primary', onClick: openNew }, t('empty.create')),
+            panel === 'new' ? renderNewRoomPanel() : h('button', { className: 'pluribus-btn primary', onClick: openNew }, t('empty.create')),
             state.rooms.length > 0 ? h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center' } },
-              state.rooms.map(r => h('button', { key: r.id, className: 'xdev-btn', onClick: async () => {
+              state.rooms.map(r => h('button', { key: r.id, className: 'pluribus-btn', onClick: async () => {
                 try { await call(ctx, 'room.join', { sessionId, roomId: r.id }); await load(); setRoomId(r.id) } catch (e) { setError(String(e?.message || e)) }
               } }, `${t('empty.pickRoom')}: ${r.title}`)),
             ) : null,
-            error ? h('div', { className: 'xdev-muted' }, error) : null,
+            error ? h('div', { className: 'pluribus-muted' }, error) : null,
           ),
         )
       }
 
-      return h('div', { className: 'xdev-root' },
+      return h('div', { className: 'pluribus-root' },
         h('style', null, css),
-        h('div', { className: 'xdev-top' },
-          h('div', { className: 'xdev-title' }, room ? room.title : t('view.xdev')),
+        h('div', { className: 'pluribus-top' },
+          h('div', { className: 'pluribus-title' }, room ? room.title : t('view.pluribus')),
           h('select', {
-            className: 'xdev-select', value: roomId || '', onChange: e => setRoomId(e.target.value || null),
+            className: 'pluribus-select', value: roomId || '', onChange: e => setRoomId(e.target.value || null),
             title: t('room.switch'), 'aria-label': t('room.switch'),
           }, state.rooms.map(r => {
             const n = roomId === r.id ? 0 : (unread[r.id] || 0)
             return h('option', { key: r.id, value: r.id }, n > 0 ? `${r.title} · ${t('room.unread', { count: n })}` : r.title)
           })),
-          !boundHere && room ? h('button', { className: 'xdev-btn sm primary', onClick: join, disabled: busy }, t('header.join')) : null,
-          boundHere ? h('span', { className: 'xdev-tag done' }, t('room.bound')) : null,
-          state.binding ? h('button', { className: 'xdev-btn sm', onClick: unbind, disabled: busy, title: t('menu.unbind') }, t('room.unbind')) : null,
-          h('button', { className: 'xdev-btn sm', onClick: () => (panel === 'new' ? setPanel(null) : openNew()), title: t('room.manage.new') }, t('room.manage.new')),
-          room ? h('button', { className: 'xdev-btn sm', onClick: () => (panel === 'rename' ? setPanel(null) : openRename()), title: t('room.manage.rename') }, t('room.manage.rename')) : null,
-          room ? h('button', { className: 'xdev-btn sm', onClick: () => (panel === 'invite' ? setPanel(null) : openInvite()), title: t('room.manage.invite') }, t('room.manage.invite')) : null,
-          error ? h('span', { className: 'xdev-muted' }, error) : null,
+          !boundHere && room ? h('button', { className: 'pluribus-btn sm primary', onClick: join, disabled: busy }, t('header.join')) : null,
+          boundHere ? h('span', { className: 'pluribus-tag done' }, t('room.bound')) : null,
+          state.binding ? h('button', { className: 'pluribus-btn sm', onClick: unbind, disabled: busy, title: t('menu.unbind') }, t('room.unbind')) : null,
+          h('button', { className: 'pluribus-btn sm', onClick: () => (panel === 'new' ? setPanel(null) : openNew()), title: t('room.manage.new') }, t('room.manage.new')),
+          room ? h('button', { className: 'pluribus-btn sm', onClick: () => (panel === 'rename' ? setPanel(null) : openRename()), title: t('room.manage.rename') }, t('room.manage.rename')) : null,
+          room ? h('button', { className: 'pluribus-btn sm', onClick: () => (panel === 'invite' ? setPanel(null) : openInvite()), title: t('room.manage.invite') }, t('room.manage.invite')) : null,
+          error ? h('span', { className: 'pluribus-muted' }, error) : null,
         ),
         renderPanel(),
-        h('div', { className: 'xdev-body' },
-          h('div', { className: 'xdev-main' },
-            h('div', { className: 'xdev-list', ref: listRef },
-              sortedMessages.length === 0 ? h('div', { className: 'xdev-empty' }, t('message.empty')) : null,
+        h('div', { className: 'pluribus-body' },
+          h('div', { className: 'pluribus-main' },
+            h('div', { className: 'pluribus-list', ref: listRef },
+              sortedMessages.length === 0 ? h('div', { className: 'pluribus-empty' }, t('message.empty')) : null,
               sortedMessages.map(msg => {
                 const self = msg.sender?.deviceId === state.status?.deviceId
                 const system = msg.kind === 'system'
                 const agent = msg.sender?.kind === 'agent'
-                return h('div', { key: msg.id, className: `xdev-msg ${self ? 'self' : ''} ${system ? 'system' : ''} ${agent ? 'agent' : ''}` },
-                  h('div', { className: 'xdev-meta' },
+                return h('div', { key: msg.id, className: `pluribus-msg ${self ? 'self' : ''} ${system ? 'system' : ''} ${agent ? 'agent' : ''}` },
+                  h('div', { className: 'pluribus-meta' },
                     h('span', null, msg.sender?.name || msg.sender?.deviceId || '?'),
-                    msg.sender?.kind === 'agent' ? h('span', { className: 'xdev-tag' }, 'Agent') : null,
-                    msg.kind === 'snapshot' ? h('span', { className: 'xdev-tag' }, t('message.snapshot')) : null,
-                    msg.transport === 'lan' ? h('span', { className: 'xdev-tag lan' }, t('transport.lan')) : null,
-                    msg.transport === 'relay' ? h('span', { className: 'xdev-tag relay' }, t('transport.relay')) : null,
+                    msg.sender?.kind === 'agent' ? h('span', { className: 'pluribus-tag' }, 'Agent') : null,
+                    msg.kind === 'snapshot' ? h('span', { className: 'pluribus-tag' }, t('message.snapshot')) : null,
+                    msg.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
+                    msg.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
                     h('span', null, timeLabel(msg.time)),
                   ),
-                  h('div', { className: 'xdev-bubble' }, msg.text || ''),
+                  h('div', { className: 'pluribus-bubble' }, msg.text || ''),
                 )
               }),
               tasks.map(task => h(TaskCard, {
@@ -926,89 +926,89 @@ html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--d
                 onCancel: id => act('task.cancel', { taskId: id }),
               })),
             ),
-            room ? h('div', { className: 'xdev-composer' },
+            room ? h('div', { className: 'pluribus-composer' },
               h('textarea', {
-                className: 'xdev-textarea', value: text, placeholder: t('input.placeholder'),
+                className: 'pluribus-textarea', value: text, placeholder: t('input.placeholder'),
                 onChange: e => setText(e.target.value),
                 onKeyDown: e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } },
               }),
-              h('button', { className: 'xdev-btn primary', disabled: !text.trim(), onClick: send }, t('input.send')),
+              h('button', { className: 'pluribus-btn primary', disabled: !text.trim(), onClick: send }, t('input.send')),
             ) : null,
           ),
-          h('div', { className: 'xdev-side' },
+          h('div', { className: 'pluribus-side' },
             h('div', null,
-              h('div', { className: 'xdev-section-title' }, `${t('room.members')} · ${t('room.online')}`),
-              state.peers.map(p => h('div', { key: p.deviceId, className: 'xdev-row' },
-                h('span', { className: 'xdev-dot on' }),
+              h('div', { className: 'pluribus-section-title' }, `${t('room.members')} · ${t('room.online')}`),
+              state.peers.map(p => h('div', { key: p.deviceId, className: 'pluribus-row' },
+                h('span', { className: 'pluribus-dot on' }),
                 h('span', null, p.name || p.deviceId),
-                busyMap[p.deviceId] ? h('span', { className: 'xdev-tag running' }, t('task.status.running')) : null,
-                p.transport === 'lan' ? h('span', { className: 'xdev-tag lan' }, t('transport.lan')) : null,
-                p.transport === 'relay' ? h('span', { className: 'xdev-tag relay' }, t('transport.relay')) : null,
-                p.transport && p.transport !== 'lan' && p.transport !== 'relay' ? h('span', { className: 'xdev-tag' }, t('transport.unknown')) : null,
-                p.deviceId === state.status?.deviceId ? h('span', { className: 'xdev-tag' }, 'self') : null,
+                busyMap[p.deviceId] ? h('span', { className: 'pluribus-tag running' }, t('task.status.running')) : null,
+                p.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
+                p.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
+                p.transport && p.transport !== 'lan' && p.transport !== 'relay' ? h('span', { className: 'pluribus-tag' }, t('transport.unknown')) : null,
+                p.deviceId === state.status?.deviceId ? h('span', { className: 'pluribus-tag' }, 'self') : null,
               )),
               (room?.members || []).filter(m => m.deviceId !== state.status?.deviceId && !state.peers.some(p => p.deviceId === m.deviceId))
-                .map(m => h('div', { key: m.deviceId, className: 'xdev-row' },
-                  h('span', { className: 'xdev-dot' }),
+                .map(m => h('div', { key: m.deviceId, className: 'pluribus-row' },
+                  h('span', { className: 'pluribus-dot' }),
                   h('span', null, m.name || m.deviceId),
-                  h('span', { className: 'xdev-tag' }, t('room.offline')),
-                  m.lastTransport === 'lan' ? h('span', { className: 'xdev-tag lan' }, t('transport.lan')) : null,
-                  m.lastTransport === 'relay' ? h('span', { className: 'xdev-tag relay' }, t('transport.relay')) : null,
+                  h('span', { className: 'pluribus-tag' }, t('room.offline')),
+                  m.lastTransport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
+                  m.lastTransport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
                 )),
-              busyMap[state.status?.deviceId] ? h('div', { key: '__self-busy', className: 'xdev-row' },
-                h('span', { className: 'xdev-dot on' }),
+              busyMap[state.status?.deviceId] ? h('div', { key: '__self-busy', className: 'pluribus-row' },
+                h('span', { className: 'pluribus-dot on' }),
                 h('span', null, state.status?.deviceName || t('transport.self')),
-                h('span', { className: 'xdev-tag running' }, t('task.status.running')),
+                h('span', { className: 'pluribus-tag running' }, t('task.status.running')),
               ) : null,
-              state.peers.length === 0 && !(room?.members || []).length ? h('div', { className: 'xdev-muted' }, t('status.peers') + ': 0') : null,
+              state.peers.length === 0 && !(room?.members || []).length ? h('div', { className: 'pluribus-muted' }, t('status.peers') + ': 0') : null,
             ),
             h('div', null,
-              h('div', { className: 'xdev-section-title' }, t('lan.title')),
+              h('div', { className: 'pluribus-section-title' }, t('lan.title')),
               lanLabels.length > 0
-                ? lanLabels.map(label => h('div', { key: label, className: 'xdev-row xdev-lan-addr' },
-                  h('code', { className: 'xdev-code', title: t('lan.hint') }, label)))
-                : h('div', { className: 'xdev-muted' }, state.status?.lanReady ? t('lan.none') : t('lan.notReady')),
-              h('div', { className: 'xdev-row' },
-                h('span', { className: `xdev-dot ${state.status?.lanReady ? 'on' : ''}` }),
+                ? lanLabels.map(label => h('div', { key: label, className: 'pluribus-row pluribus-lan-addr' },
+                  h('code', { className: 'pluribus-code', title: t('lan.hint') }, label)))
+                : h('div', { className: 'pluribus-muted' }, state.status?.lanReady ? t('lan.none') : t('lan.notReady')),
+              h('div', { className: 'pluribus-row' },
+                h('span', { className: `pluribus-dot ${state.status?.lanReady ? 'on' : ''}` }),
                 h('span', null, `${t('lan.status')}: ${state.status?.lanReady ? t('lan.ready') : t('lan.notReady')}`),
               ),
-              state.status?.lanError ? h('div', { className: 'xdev-muted xdev-lan-error', role: 'status' },
+              state.status?.lanError ? h('div', { className: 'pluribus-muted pluribus-lan-error', role: 'status' },
                 `${t('lan.error')}: ${state.status.lanError.code || ''} ${state.status.lanError.message || ''}`.trim()) : null,
-              h('div', { className: 'xdev-muted' }, t('lan.hint')),
+              h('div', { className: 'pluribus-muted' }, t('lan.hint')),
               h(LanPairBox, { ctx, t, status: state.status }),
             ),
             h('div', null,
-              h('div', { className: 'xdev-section-title' }, t('settings.title')),
-              h('div', { className: 'xdev-row' }, t('settings.name')),
+              h('div', { className: 'pluribus-section-title' }, t('settings.title')),
+              h('div', { className: 'pluribus-row' }, t('settings.name')),
               h('input', {
-                className: 'xdev-textarea', style: { minHeight: '28px', padding: '4px 8px' },
+                className: 'pluribus-textarea', style: { minHeight: '28px', padding: '4px 8px' },
                 value: state.status?.deviceName || '',
                 onChange: e => setState(prev => ({ ...prev, status: { ...prev.status, deviceName: e.target.value } })),
                 onBlur: e => act('device.updateCard', { name: e.target.value }),
               }),
-              h('div', { className: 'xdev-row' }, t('settings.policy')),
+              h('div', { className: 'pluribus-row' }, t('settings.policy')),
               h('select', {
-                className: 'xdev-select', style: { maxWidth: '100%' },
+                className: 'pluribus-select', style: { maxWidth: '100%' },
                 value: state.status?.settings?.dispatchPolicy || 'confirm',
                 'aria-label': t('settings.policy'),
                 onChange: e => act('settings.set', { dispatchPolicy: e.target.value }),
               },
                 ['confirm', 'auto', 'off'].map(v => h('option', { key: v, value: v }, t(`settings.policy.${v}`))),
               ),
-              h('div', { className: 'xdev-muted' }, t('settings.policy.hint')),
-              h('div', { className: 'xdev-row' },
+              h('div', { className: 'pluribus-muted' }, t('settings.policy.hint')),
+              h('div', { className: 'pluribus-row' },
                 h('button', {
                   type: 'button', role: 'switch', 'aria-checked': Boolean(state.status?.settings?.passiveMerge),
-                  className: 'xdev-switch' + (state.status?.settings?.passiveMerge ? ' on' : ''),
+                  className: 'pluribus-switch' + (state.status?.settings?.passiveMerge ? ' on' : ''),
                   'aria-label': t('settings.passive'),
                   onClick: () => act('settings.set', { passiveMerge: !state.status?.settings?.passiveMerge }),
-                }, h('span', { className: 'xdev-switch-knob' })),
+                }, h('span', { className: 'pluribus-switch-knob' })),
                 h('span', null, t('settings.passive')),
               ),
-              h('div', { className: 'xdev-muted' }, t('settings.passive.hint')),
-              h('div', { className: 'xdev-row' }, t('settings.limit')),
+              h('div', { className: 'pluribus-muted' }, t('settings.passive.hint')),
+              h('div', { className: 'pluribus-row' }, t('settings.limit')),
               h('input', {
-                className: 'xdev-input', type: 'number', min: 1, max: 200, step: 1,
+                className: 'pluribus-input', type: 'number', min: 1, max: 200, step: 1,
                 value: state.status?.settings?.mergeLimit ?? 20,
                 'aria-label': t('settings.limit'),
                 onChange: e => {
@@ -1016,12 +1016,12 @@ html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--d
                   if (Number.isFinite(n) && n >= 1 && n <= 200) act('settings.set', { mergeLimit: n })
                 },
               }),
-              h('div', { className: 'xdev-muted' }, t('settings.limit.hint')),
-              h('div', { className: 'xdev-row' },
-                h('span', { className: `xdev-dot ${state.status?.relayReady ? 'on' : ''}` }),
+              h('div', { className: 'pluribus-muted' }, t('settings.limit.hint')),
+              h('div', { className: 'pluribus-row' },
+                h('span', { className: `pluribus-dot ${state.status?.relayReady ? 'on' : ''}` }),
                 h('span', null, `${t('settings.relay')}: ${state.status?.relayReady ? t('settings.relayReady') : t('settings.relayDown')}`),
               ),
-              h('div', { className: 'xdev-muted' }, `${state.status?.deviceId || ''}`),
+              h('div', { className: 'pluribus-muted' }, `${state.status?.deviceId || ''}`),
             ),
           ),
         ),
@@ -1062,23 +1062,23 @@ html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--d
       }, [addr, code, busy, ctx, t])
 
       if (!status?.lanReady) return null
-      return h('div', { className: 'xdev-pair' },
-        h('div', { className: 'xdev-section-title' }, t('lan.pair.title')),
-        h('div', { className: 'xdev-row' },
-          h('button', { type: 'button', className: 'xdev-btn sm', onClick: gen, disabled: busy }, t('lan.pair.new')),
-          code ? h('code', { className: 'xdev-code xdev-pair-code', title: t('lan.pair.codeReady') }, code) : null,
+      return h('div', { className: 'pluribus-pair' },
+        h('div', { className: 'pluribus-section-title' }, t('lan.pair.title')),
+        h('div', { className: 'pluribus-row' },
+          h('button', { type: 'button', className: 'pluribus-btn sm', onClick: gen, disabled: busy }, t('lan.pair.new')),
+          code ? h('code', { className: 'pluribus-code pluribus-pair-code', title: t('lan.pair.codeReady') }, code) : null,
         ),
-        code ? h('div', { className: 'xdev-muted' }, t('lan.pair.codeReady')) : null,
-        code ? h('div', { className: 'xdev-muted' }, t('lan.pair.expires', { minutes: Math.max(1, Math.ceil(Number(status?.lanPairExpiresIn || 600) / 60)) })) : null,
-        h('div', { className: 'xdev-row' },
+        code ? h('div', { className: 'pluribus-muted' }, t('lan.pair.codeReady')) : null,
+        code ? h('div', { className: 'pluribus-muted' }, t('lan.pair.expires', { minutes: Math.max(1, Math.ceil(Number(status?.lanPairExpiresIn || 600) / 60)) })) : null,
+        h('div', { className: 'pluribus-row' },
           h('input', {
-            className: 'xdev-input', value: addr, placeholder: t('lan.pair.addr'), 'aria-label': t('lan.pair.addr'),
+            className: 'pluribus-input', value: addr, placeholder: t('lan.pair.addr'), 'aria-label': t('lan.pair.addr'),
             onChange: e => setAddr(e.target.value),
             onKeyDown: e => { if (e.key === 'Enter') connect() },
           }),
-          h('button', { type: 'button', className: 'xdev-btn sm', onClick: connect, disabled: busy || !addr.trim() }, t('lan.pair.connect')),
+          h('button', { type: 'button', className: 'pluribus-btn sm', onClick: connect, disabled: busy || !addr.trim() }, t('lan.pair.connect')),
         ),
-        h('div', { className: 'xdev-muted' }, msg || t('lan.pair.hint')),
+        h('div', { className: 'pluribus-muted' }, msg || t('lan.pair.hint')),
       )
     }
 
@@ -1149,30 +1149,30 @@ html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--d
         : (state === 'busy' ? '…' : t('header.join'))
 
       return h('div', {
-        className: 'xdev-pop',
+        className: 'pluribus-pop',
         onKeyDown: e => { if (e.key === 'Escape') setOpen(false) },
       },
         h('button', {
-          className: 'xdev-header-btn', type: 'button', onClick: toggleMenu, title: t('header.join'),
+          className: 'pluribus-header-btn', type: 'button', onClick: toggleMenu, title: t('header.join'),
           disabled: state === 'busy', 'aria-haspopup': 'menu', 'aria-expanded': open, 'aria-busy': state === 'busy',
-        }, h('span', { className: 'xdev-header-btn-label' }, label)),
-        open ? h('div', { className: 'xdev-backdrop', 'aria-hidden': 'true', onClick: () => setOpen(false) }) : null,
-        open ? h('div', { className: 'xdev-menu', role: 'menu', 'aria-label': t('menu.rooms') },
-          h('div', { className: 'xdev-menu-title' }, t('menu.rooms')),
+        }, h('span', { className: 'pluribus-header-btn-label' }, label)),
+        open ? h('div', { className: 'pluribus-backdrop', 'aria-hidden': 'true', onClick: () => setOpen(false) }) : null,
+        open ? h('div', { className: 'pluribus-menu', role: 'menu', 'aria-label': t('menu.rooms') },
+          h('div', { className: 'pluribus-menu-title' }, t('menu.rooms')),
           items.length > 0
             ? items.map(item => h('button', {
               key: item.id, type: 'button', role: 'menuitemradio', 'aria-checked': item.current,
-              className: `xdev-menu-item${item.current ? ' active' : ''}`,
+              className: `pluribus-menu-item${item.current ? ' active' : ''}`,
               onClick: () => bindTo(item.id),
             },
-              h('span', { className: 'xdev-menu-item-title' }, item.title),
-              item.current ? h('span', { className: 'xdev-menu-check', 'aria-hidden': 'true' }, '✓') : null,
+              h('span', { className: 'pluribus-menu-item-title' }, item.title),
+              item.current ? h('span', { className: 'pluribus-menu-check', 'aria-hidden': 'true' }, '✓') : null,
             ))
-            : h('div', { className: 'xdev-menu-empty xdev-muted' }, t('menu.noRooms')),
-          h('div', { className: 'xdev-menu-sep' }),
-          h('button', { key: '__new', type: 'button', role: 'menuitem', className: 'xdev-menu-item', onClick: () => bindTo(null) }, t('menu.newRoom')),
-          joined ? h('button', { key: '__unbind', type: 'button', role: 'menuitem', className: 'xdev-menu-item', onClick: unbind }, t('menu.unbind')) : null,
-          error ? h('div', { className: 'xdev-menu-empty xdev-muted' }, error) : null,
+            : h('div', { className: 'pluribus-menu-empty pluribus-muted' }, t('menu.noRooms')),
+          h('div', { className: 'pluribus-menu-sep' }),
+          h('button', { key: '__new', type: 'button', role: 'menuitem', className: 'pluribus-menu-item', onClick: () => bindTo(null) }, t('menu.newRoom')),
+          joined ? h('button', { key: '__unbind', type: 'button', role: 'menuitem', className: 'pluribus-menu-item', onClick: unbind }, t('menu.unbind')) : null,
+          error ? h('div', { className: 'pluribus-menu-empty pluribus-muted' }, error) : null,
         ) : null,
       )
     }
@@ -1180,7 +1180,7 @@ html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--d
     // ================================================================ global panel (sidebar.panellist + main)
 
     /** Sidebar entry glyph: two linked device outlines, drawn inline so no icon package is needed. */
-    function XdevPanelIcon({ size }) {
+    function PluribusPanelIcon({ size }) {
       const px = typeof size === 'number' && size > 0 ? size : 16
       return h('svg', {
         width: px, height: px, viewBox: '0 0 16 16', fill: 'none', xmlns: 'http://www.w3.org/2000/svg',
@@ -1194,11 +1194,11 @@ html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--d
     }
 
     /**
-     * Root-scoped overview page (main key `xdev`, opened from the sidebar row).
+     * Root-scoped overview page (main key `pluribus`, opened from the sidebar row).
      * Read-only except task actions: devices, relay/LAN state, rooms with last
      * message preview + unread, and confirm/deny/cancel on local tasks.
      */
-    function XdevPanel(props) {
+    function PluribusPanel(props) {
       const { t, ctx } = props
       const [state, setState] = useState({ status: null, rooms: [], peers: [], tasks: [], bindings: {}, previews: {} })
       const [error, setError] = useState('')
@@ -1280,84 +1280,84 @@ html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--d
         try { open(sessionId) } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
       }
 
-      const renderDevices = () => h('div', { className: 'xdev-global-card' },
-        h('div', { className: 'xdev-global-cardhead' },
-          h('div', { className: 'xdev-global-cardtitle' }, t('global.device')),
+      const renderDevices = () => h('div', { className: 'pluribus-global-card' },
+        h('div', { className: 'pluribus-global-cardhead' },
+          h('div', { className: 'pluribus-global-cardtitle' }, t('global.device')),
         ),
-        h('div', { className: 'xdev-global-kv' },
-          h('span', { className: 'xdev-global-key' }, t('settings.name')),
+        h('div', { className: 'pluribus-global-kv' },
+          h('span', { className: 'pluribus-global-key' }, t('settings.name')),
           h('span', null, status?.deviceName || '—'),
         ),
-        h('div', { className: 'xdev-global-kv' },
-          h('span', { className: 'xdev-global-key' }, t('global.deviceId')),
-          h('code', { className: 'xdev-code' }, status?.deviceId || '—'),
+        h('div', { className: 'pluribus-global-kv' },
+          h('span', { className: 'pluribus-global-key' }, t('global.deviceId')),
+          h('code', { className: 'pluribus-code' }, status?.deviceId || '—'),
         ),
-        h('div', { className: 'xdev-global-kv' },
-          h('span', { className: `xdev-dot ${status?.relayReady ? 'on' : ''}` }),
+        h('div', { className: 'pluribus-global-kv' },
+          h('span', { className: `pluribus-dot ${status?.relayReady ? 'on' : ''}` }),
           h('span', null, `${t('settings.relay')}: ${status?.relayReady ? t('settings.relayReady') : t('settings.relayDown')}`),
-          status?.relayUrl ? h('span', { className: 'xdev-muted' }, status.relayUrl) : null,
+          status?.relayUrl ? h('span', { className: 'pluribus-muted' }, status.relayUrl) : null,
         ),
-        h('div', { className: 'xdev-global-kv' },
-          h('span', { className: `xdev-dot ${status?.lanReady ? 'on' : ''}` }),
+        h('div', { className: 'pluribus-global-kv' },
+          h('span', { className: `pluribus-dot ${status?.lanReady ? 'on' : ''}` }),
           h('span', null, `${t('lan.status')}: ${status?.lanReady ? t('lan.ready') : t('lan.notReady')}`),
         ),
-        status?.lanError ? h('div', { className: 'xdev-global-kv xdev-muted', role: 'status' },
+        status?.lanError ? h('div', { className: 'pluribus-global-kv pluribus-muted', role: 'status' },
           `${t('lan.error')}: ${status.lanError.code || ''} ${status.lanError.message || ''}`.trim()) : null,
-        h('div', { className: 'xdev-global-kv' },
-          h('span', { className: 'xdev-global-key' }, t('lan.title')),
+        h('div', { className: 'pluribus-global-kv' },
+          h('span', { className: 'pluribus-global-key' }, t('lan.title')),
           lanLabels.length > 0
-            ? h('span', { className: 'xdev-global-addrs' }, lanLabels.map(label => h('code', { key: label, className: 'xdev-code', title: t('lan.hint') }, label)))
-            : h('span', { className: 'xdev-muted' }, status?.lanReady ? t('lan.none') : t('lan.notReady')),
+            ? h('span', { className: 'pluribus-global-addrs' }, lanLabels.map(label => h('code', { key: label, className: 'pluribus-code', title: t('lan.hint') }, label)))
+            : h('span', { className: 'pluribus-muted' }, status?.lanReady ? t('lan.none') : t('lan.notReady')),
         ),
-        h('div', { className: 'xdev-muted xdev-global-hint' }, t('lan.hint')),
-        h('div', { className: 'xdev-global-subhead' }, `${t('global.devices')} · ${(state.peers || []).length + 1}`),
-        h('div', { className: 'xdev-global-device' },
-          h('span', { className: 'xdev-dot on' }),
-          h('span', { className: 'xdev-global-devicename' }, status?.deviceName || status?.deviceId || '—'),
-          h('span', { className: 'xdev-tag' }, t('transport.self')),
+        h('div', { className: 'pluribus-muted pluribus-global-hint' }, t('lan.hint')),
+        h('div', { className: 'pluribus-global-subhead' }, `${t('global.devices')} · ${(state.peers || []).length + 1}`),
+        h('div', { className: 'pluribus-global-device' },
+          h('span', { className: 'pluribus-dot on' }),
+          h('span', { className: 'pluribus-global-devicename' }, status?.deviceName || status?.deviceId || '—'),
+          h('span', { className: 'pluribus-tag' }, t('transport.self')),
         ),
-        (state.peers || []).map(p => h('div', { key: p.deviceId || p.name, className: 'xdev-global-device' },
-          h('span', { className: 'xdev-dot on' }),
-          h('span', { className: 'xdev-global-devicename' }, p.name || p.deviceId || '?'),
-          p.transport === 'lan' ? h('span', { className: 'xdev-tag lan' }, t('transport.lan')) : null,
-          p.transport === 'relay' ? h('span', { className: 'xdev-tag relay' }, t('transport.relay')) : null,
-          p.transport !== 'lan' && p.transport !== 'relay' ? h('span', { className: 'xdev-tag' }, t('transport.unknown')) : null,
+        (state.peers || []).map(p => h('div', { key: p.deviceId || p.name, className: 'pluribus-global-device' },
+          h('span', { className: 'pluribus-dot on' }),
+          h('span', { className: 'pluribus-global-devicename' }, p.name || p.deviceId || '?'),
+          p.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
+          p.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
+          p.transport !== 'lan' && p.transport !== 'relay' ? h('span', { className: 'pluribus-tag' }, t('transport.unknown')) : null,
         )),
-        (state.peers || []).length === 0 ? h('div', { className: 'xdev-global-empty' }, t('global.noPeers')) : null,
+        (state.peers || []).length === 0 ? h('div', { className: 'pluribus-global-empty' }, t('global.noPeers')) : null,
       )
 
-      const renderRooms = () => h('div', { className: 'xdev-global-card' },
-        h('div', { className: 'xdev-global-cardhead' },
-          h('div', { className: 'xdev-global-cardtitle' }, t('global.rooms'), h('span', { className: 'xdev-global-count' }, `· ${(state.rooms || []).length}`)),
+      const renderRooms = () => h('div', { className: 'pluribus-global-card' },
+        h('div', { className: 'pluribus-global-cardhead' },
+          h('div', { className: 'pluribus-global-cardtitle' }, t('global.rooms'), h('span', { className: 'pluribus-global-count' }, `· ${(state.rooms || []).length}`)),
         ),
         (state.rooms || []).length === 0
-          ? h('div', { className: 'xdev-global-empty' }, t('global.noRooms'))
+          ? h('div', { className: 'pluribus-global-empty' }, t('global.noRooms'))
           : state.rooms.map(r => {
             const preview = state.previews?.[r.id]?.message || null
             const n = unread[r.id] || 0
             const sessionId = boundSessionForRoom(r, state.bindings, selfId)
-            return h('div', { key: r.id, className: 'xdev-global-room' },
-              h('div', { className: 'xdev-global-roomhead' },
-                h('span', { className: 'xdev-global-roomtitle', title: r.title || r.id }, r.title || r.id),
-                n > 0 ? h('span', { className: 'xdev-tag unread' }, `${n} · ${t('room.unread', { count: n })}`) : null,
-                h('span', { className: 'xdev-muted' }, t('global.members', { count: (r.members || []).length })),
+            return h('div', { key: r.id, className: 'pluribus-global-room' },
+              h('div', { className: 'pluribus-global-roomhead' },
+                h('span', { className: 'pluribus-global-roomtitle', title: r.title || r.id }, r.title || r.id),
+                n > 0 ? h('span', { className: 'pluribus-tag unread' }, `${n} · ${t('room.unread', { count: n })}`) : null,
+                h('span', { className: 'pluribus-muted' }, t('global.members', { count: (r.members || []).length })),
               ),
-              r.goal ? h('div', { className: 'xdev-muted' }, r.goal) : null,
-              h('div', { className: 'xdev-global-last' },
+              r.goal ? h('div', { className: 'pluribus-muted' }, r.goal) : null,
+              h('div', { className: 'pluribus-global-last' },
                 preview
-                  ? h('span', { className: 'xdev-global-lasttext', title: preview.text || '' }, messagePreview(preview, 72))
-                  : h('span', { className: 'xdev-muted' }, t('message.empty')),
-                preview?.time ? h('span', { className: 'xdev-muted' }, stampLabel(preview.time)) : null,
+                  ? h('span', { className: 'pluribus-global-lasttext', title: preview.text || '' }, messagePreview(preview, 72))
+                  : h('span', { className: 'pluribus-muted' }, t('message.empty')),
+                preview?.time ? h('span', { className: 'pluribus-muted' }, stampLabel(preview.time)) : null,
               ),
-              h('div', { className: 'xdev-global-roommeta' },
+              h('div', { className: 'pluribus-global-roommeta' },
                 h('span', null, t('global.lastSeq', { seq: r.lastSeq ?? 0 })),
                 h('span', null, '·'),
                 sessionId
                   ? (open
-                    ? h('button', { type: 'button', className: 'xdev-global-link', onClick: () => openSession(sessionId) }, t('global.open'))
-                    : h('span', { className: 'xdev-muted' }, sessionId))
-                  : h('span', { className: 'xdev-muted' }, t('global.unbound')),
-                n > 0 ? h('button', { type: 'button', className: 'xdev-global-link', onClick: () => markRead(r) }, t('global.markRead')) : null,
+                    ? h('button', { type: 'button', className: 'pluribus-global-link', onClick: () => openSession(sessionId) }, t('global.open'))
+                    : h('span', { className: 'pluribus-muted' }, sessionId))
+                  : h('span', { className: 'pluribus-muted' }, t('global.unbound')),
+                n > 0 ? h('button', { type: 'button', className: 'pluribus-global-link', onClick: () => markRead(r) }, t('global.markRead')) : null,
               ),
             )
           }),
@@ -1365,16 +1365,16 @@ html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--d
 
       const renderTaskGroup = (label, list, mode) => {
         if (!list || list.length === 0) return null
-        return h('div', { className: 'xdev-global-tasks' },
-          h('div', { className: 'xdev-global-subhead' }, `${label} · ${list.length}`),
+        return h('div', { className: 'pluribus-global-tasks' },
+          h('div', { className: 'pluribus-global-subhead' }, `${label} · ${list.length}`),
           list.map(task => {
             const local = taskIsLocal(task, selfId)
             const from = task.fromDeviceId && task.fromDeviceId !== selfId ? t('global.from', { name: task.fromDeviceId }) : ''
             const mine = task.toDeviceId && task.toDeviceId === selfId ? t('global.forMe') : ''
             const showMeta = Boolean(mine || from || !local || task.createdAt)
-            return h('div', { key: task.id, className: 'xdev-global-task' },
-              showMeta ? h('div', { className: 'xdev-global-taskmeta' },
-                mine ? h('span', { className: 'xdev-tag' }, mine) : null,
+            return h('div', { key: task.id, className: 'pluribus-global-task' },
+              showMeta ? h('div', { className: 'pluribus-global-taskmeta' },
+                mine ? h('span', { className: 'pluribus-tag' }, mine) : null,
                 from ? h('span', null, from) : null,
                 !local ? h('span', null, task.toDeviceId || '') : null,
                 task.createdAt ? h('span', null, stampLabel(task.createdAt)) : null,
@@ -1391,33 +1391,33 @@ html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--d
         )
       }
 
-      const renderTasks = () => h('div', { className: 'xdev-global-card' },
-        h('div', { className: 'xdev-global-cardhead' },
-          h('div', { className: 'xdev-global-cardtitle' }, t('global.tasks'), h('span', { className: 'xdev-global-count' }, `· ${(state.tasks || []).length}`)),
+      const renderTasks = () => h('div', { className: 'pluribus-global-card' },
+        h('div', { className: 'pluribus-global-cardhead' },
+          h('div', { className: 'pluribus-global-cardtitle' }, t('global.tasks'), h('span', { className: 'pluribus-global-count' }, `· ${(state.tasks || []).length}`)),
         ),
         renderTaskGroup(t('task.pending'), groups.pending, 'pending'),
         renderTaskGroup(t('global.active'), groups.active, 'active'),
         renderTaskGroup(t('global.recent'), groups.recent, 'recent'),
-        (state.tasks || []).length === 0 ? h('div', { className: 'xdev-global-empty' }, t('global.noTasks')) : null,
+        (state.tasks || []).length === 0 ? h('div', { className: 'pluribus-global-empty' }, t('global.noTasks')) : null,
       )
 
-      return h('div', { className: 'xdev-global' },
+      return h('div', { className: 'pluribus-global' },
         h('style', null, css),
-        h('div', { className: 'xdev-global-inner' },
-          h('div', { className: 'xdev-global-head' },
+        h('div', { className: 'pluribus-global-inner' },
+          h('div', { className: 'pluribus-global-head' },
             h('div', null,
-              h('h1', { className: 'xdev-global-title' }, t('view.xdev')),
-              h('p', { className: 'xdev-global-sub' }, t('global.subtitle')),
+              h('h1', { className: 'pluribus-global-title' }, t('view.pluribus')),
+              h('p', { className: 'pluribus-global-sub' }, t('global.subtitle')),
             ),
-            h('div', { className: 'xdev-global-actions' },
-              h('span', { className: 'xdev-muted' }, t('global.autoRefresh')),
-              h('button', { type: 'button', className: 'xdev-btn sm', onClick: refresh, disabled: refreshing }, refreshing ? '…' : t('global.refresh')),
+            h('div', { className: 'pluribus-global-actions' },
+              h('span', { className: 'pluribus-muted' }, t('global.autoRefresh')),
+              h('button', { type: 'button', className: 'pluribus-btn sm', onClick: refresh, disabled: refreshing }, refreshing ? '…' : t('global.refresh')),
             ),
           ),
-          error ? h('div', { className: 'xdev-global-error', role: 'alert' }, error) : null,
+          error ? h('div', { className: 'pluribus-global-error', role: 'alert' }, error) : null,
           !status && loading
-            ? h('div', { className: 'xdev-global-empty' }, t('loading'))
-            : h('div', { className: 'xdev-global-grid' },
+            ? h('div', { className: 'pluribus-global-empty' }, t('loading'))
+            : h('div', { className: 'pluribus-global-grid' },
               h('div', { style: { display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 } }, renderDevices()),
               h('div', { style: { display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 } }, renderRooms(), renderTasks()),
             ),
@@ -1428,26 +1428,26 @@ html[data-platform='darwin'] .xdev-global-head { padding-top:calc(28px + var(--d
     return {
       inject: ['slots', 'connection', 'locale'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'xdev: dictionaries')
+        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'pluribus: dictionaries')
         const t = ctx.locale.bind(NS)
         ctx.slots.inject('conversation.view', () => ctx.slots.register({
-          name: 'conversation.view', id: 'xdev', order: 20, locale: NS,
-          label: () => t('view.xdev'),
+          name: 'conversation.view', id: 'pluribus', order: 20, locale: NS,
+          label: () => t('view.pluribus'),
           inject: () => ({ ctx }),
-        }, XdevView))
+        }, PluribusView))
         ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
-          name: 'conversation.session.header.utilities', id: 'xdev-join', order: 50, locale: NS,
+          name: 'conversation.session.header.utilities', id: 'pluribus-join', order: 50, locale: NS,
           inject: () => ({ ctx }),
         }, JoinButton))
-        // Root-scoped overview: the sidebar row (#xdev) opens the `main` panel whose key is the same id.
+        // Root-scoped overview: the sidebar row (#pluribus) opens the `main` panel whose key is the same id.
         ctx.slots.inject('main', () => ctx.slots.register({
-          name: 'main', key: 'xdev', locale: NS,
+          name: 'main', key: 'pluribus', locale: NS,
           inject: () => ({ ctx }),
-        }, XdevPanel))
+        }, PluribusPanel))
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-          name: 'sidebar.panellist', id: 'xdev', order: 30,
-          label: () => t('view.xdev'),
-        }, XdevPanelIcon))
+          name: 'sidebar.panellist', id: 'pluribus', order: 30,
+          label: () => t('view.pluribus'),
+        }, PluribusPanelIcon))
       },
       // Pure helpers exposed for tests/client*.test.mjs; the plugin loader ignores unknown exports.
       __test: {

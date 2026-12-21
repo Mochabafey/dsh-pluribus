@@ -7,17 +7,17 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { XdevCore } from '../src/host/core.js'
+import { PluribusCore } from '../src/host/core.js'
 import { registerDshGo } from '../src/host/dshgo.js'
 
 async function setup(t, { withBridge = true } = {}) {
-  const home = mkdtempSync(path.join(os.tmpdir(), 'xdev-dshgo-'))
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-dshgo-'))
   process.env.DSH_HOME = home
   const ctx = {
     get: () => undefined, effect: fn => fn(), on: () => () => {},
     agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} },
   }
-  const core = new XdevCore(ctx, { deviceName: 'GoPhone', lan: false }, { warn() {} })
+  const core = new PluribusCore(ctx, { deviceName: 'GoPhone', lan: false }, { warn() {} })
   await core.start()
   t.after(() => { core.stop(); try { rmSync(home, { recursive: true, force: true }) } catch {} })
   const calls = []
@@ -30,10 +30,10 @@ async function setup(t, { withBridge = true } = {}) {
   return { core, calls }
 }
 
-test('dshGo panel: registers xdev panel with view/data/actions', async (t) => {
+test('dshGo panel: registers pluribus panel with view/data/actions', async (t) => {
   const { core, calls } = await setup(t)
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].id, 'xdev')
+  assert.equal(calls[0].id, 'pluribus')
   const def = calls[0].def
   const view = def.view({ sessionId: 's1' }, { locale: 'en' })
   assert.equal(view.type, 'stack')

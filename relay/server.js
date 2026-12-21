@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * xdev relay: rendezvous + frame forwarding only.
+ * pluribus relay: rendezvous + frame forwarding only.
  * It keeps no rooms, no messages, no tasks. Offline peers get a short, bounded
  * in-memory queue (TTL) that is dropped on restart; devices can always ask an
  * online peer for history.
@@ -9,12 +9,12 @@ import { createServer } from 'node:http'
 import { createUpgradeHandler } from './ws-server.js'
 import { RELAY, PROTOCOL } from '../src/shared/protocol.js'
 
-const PORT = Number(process.env.XDEV_RELAY_PORT || process.env.PORT || 8787)
-const HOST = process.env.XDEV_RELAY_HOST || '0.0.0.0'
-const TOKEN = process.env.XDEV_RELAY_TOKEN || ''
-const OFFLINE_TTL_MS = Number(process.env.XDEV_OFFLINE_TTL_MS || 7 * 24 * 3600 * 1000)
-const OFFLINE_MAX = Number(process.env.XDEV_OFFLINE_MAX || 500)
-const MAX_FRAME = Number(process.env.XDEV_MAX_FRAME || 1024 * 1024)
+const PORT = Number(process.env.PLURIBUS_RELAY_PORT || process.env.PORT || 8787)
+const HOST = process.env.PLURIBUS_RELAY_HOST || '0.0.0.0'
+const TOKEN = process.env.PLURIBUS_RELAY_TOKEN || ''
+const OFFLINE_TTL_MS = Number(process.env.PLURIBUS_OFFLINE_TTL_MS || 7 * 24 * 3600 * 1000)
+const OFFLINE_MAX = Number(process.env.PLURIBUS_OFFLINE_MAX || 500)
+const MAX_FRAME = Number(process.env.PLURIBUS_MAX_FRAME || 1024 * 1024)
 
 /** deviceId -> { conn, card, endpoints, lastSeen } */
 const online = new Map()
@@ -163,12 +163,12 @@ const server = createServer((req, res) => {
     return
   }
   res.writeHead(404, { 'content-type': 'text/plain' })
-  res.end('xdev relay')
+  res.end('pluribus relay')
 })
 
 server.on('upgrade', (req, socket, head) => {
-  if (!req.url || !req.url.startsWith('/xdev')) { socket.destroy(); return }
+  if (!req.url || !req.url.startsWith('/pluribus')) { socket.destroy(); return }
   upgrade(req, socket, head)
 })
 
-server.listen(PORT, HOST, () => log(`xdev relay listening on ${HOST}:${PORT}`))
+server.listen(PORT, HOST, () => log(`pluribus relay listening on ${HOST}:${PORT}`))

@@ -1,5 +1,5 @@
 /**
- * LAN transport for xdev: a tiny WebSocket listener/connector so devices on the
+ * LAN transport for pluribus: a tiny WebSocket listener/connector so devices on the
  * same LAN (or a shared overlay such as EasyTier) can talk directly and only
  * fall back to the relay for remote peers.
  *
@@ -16,7 +16,7 @@ import { createServer } from 'node:http'
 import { createUpgradeHandler } from '../../relay/ws-server.js'
 import { PROTOCOL, FRAME } from '../shared/protocol.js'
 
-const LAN_PATH = '/xdev'
+const LAN_PATH = '/pluribus'
 
 export class LanTransport {
   constructor(core, { port = 8788, host = '0.0.0.0', maxPortTries = 8 } = {}) {
@@ -49,7 +49,7 @@ export class LanTransport {
       }
     }
     this.lastError = { code: lastError?.code || 'unknown', message: lastError?.message || String(lastError) }
-    this.log?.warn?.(`[xdev] LAN listener unavailable: ${lastError?.message || lastError}`)
+    this.log?.warn?.(`[pluribus] LAN listener unavailable: ${lastError?.message || lastError}`)
     return null
   }
 
@@ -61,13 +61,13 @@ export class LanTransport {
         conn.socket.on('close', () => conn.onClose?.())
       }, { maxPayload: 1024 * 1024 })
       const server = createServer((req, res) => {
-        if (req.url === '/healthz' || req.url === '/xdev/healthz') {
+        if (req.url === '/healthz' || req.url === '/pluribus/healthz') {
           res.writeHead(200, { 'content-type': 'application/json' })
           res.end(JSON.stringify({ ok: true, protocol: PROTOCOL, deviceId: this.core.deviceId, name: this.core.deviceName }))
           return
         }
         res.writeHead(404, { 'content-type': 'text/plain' })
-        res.end('xdev lan')
+        res.end('pluribus lan')
       })
       server.on('upgrade', (req, socket, head) => {
         if (!req.url || !req.url.startsWith(LAN_PATH)) { socket.destroy(); return }
@@ -79,7 +79,7 @@ export class LanTransport {
       }
       const onListening = () => {
         server.removeListener('error', onError)
-        server.on('error', (error) => this.log?.warn?.(`[xdev] LAN server error: ${error?.message || error}`))
+        server.on('error', (error) => this.log?.warn?.(`[pluribus] LAN server error: ${error?.message || error}`))
         this.server = server
         resolve()
       }
@@ -137,7 +137,7 @@ export class LanTransport {
       }
       if (msg?.type === 'lan.ping') { conn.send(JSON.stringify({ type: 'lan.pong', time: Date.now() })); return }
       if (msg?.type === 'lan.frame' && msg.frame) {
-        this.core.onPeerFrame(deviceId, msg.frame, 'lan').catch(err => this.log?.warn?.(`[xdev] LAN frame failed: ${err?.message || err}`))
+        this.core.onPeerFrame(deviceId, msg.frame, 'lan').catch(err => this.log?.warn?.(`[pluribus] LAN frame failed: ${err?.message || err}`))
       }
     }
   }
@@ -196,7 +196,7 @@ export class LanTransport {
         }
         if (msg?.type === 'lan.frame' && msg.frame) {
           const id = this.conns.get(expectDeviceId)?.deviceId || expectDeviceId
-          this.core.onPeerFrame(id, msg.frame, 'lan').catch(err => this.log?.warn?.(`[xdev] LAN frame failed: ${err?.message || err}`))
+          this.core.onPeerFrame(id, msg.frame, 'lan').catch(err => this.log?.warn?.(`[pluribus] LAN frame failed: ${err?.message || err}`))
         }
       })
       ws.addEventListener('close', () => { clearTimeout(timer); done(false) })

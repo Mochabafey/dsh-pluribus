@@ -1,21 +1,21 @@
 {
   "v": 1,
   "type": "stack",
-  "title": "跨设备 · XDev",
+  "title": "同乐者 · Pluribus",
   "children": [
     {
       "type": "text",
-      "text": "群聊、@ 其他设备 Agent 与并入会话的完整界面在 DSH 对话页的「跨设备」标签页中（本机引擎模式可直接使用）。完整房间、@ 提及与加入会话界面位于对话页的 XDev 标签。"
+      "text": "群聊、@ 其他设备 Agent 与并入会话的完整界面在 DSH 对话页的「同乐者」标签页中（本机引擎模式可直接使用）。完整房间、@ 提及与加入会话界面位于对话页的同乐者标签。"
     },
     {
       "type": "list",
       "items": [
         {
-          "title": "打开跨设备页面 / Open XDev view",
-          "subtitle": "对话页 → 跨设备  ·  Conversation → XDev",
+          "title": "打开同乐者页面 / Open Pluribus view",
+          "subtitle": "对话页 → 同乐者  ·  Conversation → Pluribus",
           "icon": "chat",
           "action": {
-            "id": "open-xdev"
+            "id": "open-pluribus"
           }
         },
         {
@@ -54,7 +54,7 @@
     {
       "type": "callout",
       "tone": "info",
-      "text": "手机本机模式下，插件作为普通 DSH 插件运行；远程模式请改用桌面端或浏览器里的跨设备页面。 On the on-device engine the plugin runs as a normal DSH plugin; on a relay host use the XDev page in the desktop or browser client."
+      "text": "手机本机模式下，插件作为普通 DSH 插件运行；远程模式请改用桌面端或浏览器里的同乐者页面。 On the on-device engine the plugin runs as a normal DSH plugin; on a relay host use the Pluribus page in the desktop or browser client."
     }
   ]
 }

@@ -198,7 +198,7 @@ function createMockHost(overrides = {}) {
   const calls = []
   const db = {
     status: {
-      deviceId: 'dev-self', deviceName: 'MacBook', relayReady: true, relayUrl: 'wss://relay.example/xdev',
+      deviceId: 'dev-self', deviceName: 'MacBook', relayReady: true, relayUrl: 'wss://relay.example/pluribus',
       lanReady: true, lanPort: 8788, lanAddrs: ['192.168.50.174', '10.0.0.5'], peers: 2, rooms: 1,
     },
     rooms: [{
@@ -295,7 +295,7 @@ function createMockHost(overrides = {}) {
         return task
       }
       default:
-        throw new Error(`unexpected xdev rpc: ${method}`)
+        throw new Error(`unexpected pluribus rpc: ${method}`)
     }
   }
   return { calls, db, rpc }
@@ -311,7 +311,7 @@ const T = (dicts) => (key, params) => {
 
 test('browser bundle loads in a vm and registers all four slots', () => {
   const { reg, exports, required } = loadBundle()
-  assert.equal(reg.id, '@local/dsh-xdev')
+  assert.equal(reg.id, '@local/pluribus')
   assert.deepEqual(required, ['react'])
   assert.deepEqual(plain(exports.inject), ['slots', 'connection', 'locale'])
   assert.equal(typeof exports.apply, 'function')
@@ -326,11 +326,11 @@ test('browser bundle loads in a vm and registers all four slots', () => {
   assert.ok(header, 'header utilities slot registered')
   assert.ok(main, 'main slot registered')
   assert.ok(side, 'sidebar.panellist slot registered')
-  assert.equal(view.options.id, 'xdev')
+  assert.equal(view.options.id, 'pluribus')
   assert.equal(view.options.order, 20)
-  assert.equal(header.options.id, 'xdev-join')
-  assert.equal(main.options.key, 'xdev', 'main key === sidebar id so the row opens the overview')
-  assert.equal(side.options.id, 'xdev')
+  assert.equal(header.options.id, 'pluribus-join')
+  assert.equal(main.options.key, 'pluribus', 'main key === sidebar id so the row opens the overview')
+  assert.equal(side.options.id, 'pluribus')
   assert.equal(side.options.order, 30)
   assert.equal(typeof view.component, 'function')
   assert.equal(typeof header.component, 'function')
@@ -340,11 +340,11 @@ test('browser bundle loads in a vm and registers all four slots', () => {
   assert.ok(!registered.some(r => /^sidebar\.panel\./.test(r.name || '')), 'no sidebar.panel.* factory slot registrations')
 
   // labels are thunks that follow the locale dictionaries
-  const t = T(dicts.xdev)
-  assert.equal(view.options.label(), '跨设备')
+  const t = T(dicts.pluribus)
+  assert.equal(view.options.label(), '同乐者')
   assert.equal(typeof side.options.label, 'function')
-  assert.equal(side.options.label(), '跨设备', 'sidebar row label is localized')
-  assert.equal(t('view.xdev'), '跨设备')
+  assert.equal(side.options.label(), '同乐者', 'sidebar row label is localized')
+  assert.equal(t('view.pluribus'), '同乐者')
   assert.equal(t('header.join'), '加入协作')
 })
 
@@ -373,7 +373,7 @@ test('sidebar icon renders an inline svg that follows the requested size', () =>
 test('zh and en dictionaries have identical, complete key sets', () => {
   const { exports } = loadBundle()
   const { dicts } = applyPlugin(exports)
-  const { zh, en } = dicts.xdev
+  const { zh, en } = dicts.pluribus
   assert.deepEqual(plain(Object.keys(zh).sort()), plain(Object.keys(en).sort()))
   for (const [key, value] of Object.entries(zh)) {
     assert.equal(typeof value, 'string', `zh.${key}`)
@@ -412,7 +412,7 @@ test('bundle keeps platform imports and DOM usage out; CSS uses DSH tokens + foc
     assert.ok(css.includes(token), `css should use ${token}`)
   }
   // the new room-management / LAN / menu classes exist
-  for (const cls of ['.xdev-panel', '.xdev-menu', '.xdev-input', '.xdev-check', '.xdev-code', '.xdev-lan-addr']) {
+  for (const cls of ['.pluribus-panel', '.pluribus-menu', '.pluribus-input', '.pluribus-check', '.pluribus-code', '.pluribus-lan-addr']) {
     assert.ok(css.includes(cls), `css should define ${cls}`)
   }
 })
@@ -564,7 +564,7 @@ test('sameBinding compares roomId presence', () => {
   assert.equal(sameBinding({ roomId: 'a' }, null), false)
 })
 
-// ================================================================ render: XdevView
+// ================================================================ render: PluribusView
 
 /** Load the bundle with the hook runtime's React so hooks are stateful. */
 function mountSlot(slotName, { rpc, sessionId = 'sess-1', extraProps = {}, service } = {}) {
@@ -580,7 +580,7 @@ function mountSlot(slotName, { rpc, sessionId = 'sess-1', extraProps = {}, servi
   }
   const { exports } = loadBundle(proxy)
   const { registered, dicts } = applyPlugin(exports, { rpc })
-  // `conversation.view` and `main` share the id `xdev`; look up root slots by name.
+  // `conversation.view` and `main` share the id `pluribus`; look up root slots by name.
   const slot = registered.find(r => r.name === slotName)
   assert.ok(slot, `${slotName} registered`)
   const ctx = {
@@ -589,7 +589,7 @@ function mountSlot(slotName, { rpc, sessionId = 'sess-1', extraProps = {}, servi
   }
   const props = {
     sessionId,
-    t: T(dicts.xdev),
+    t: T(dicts.pluribus),
     ctx,
     ...extraProps,
   }
@@ -598,7 +598,7 @@ function mountSlot(slotName, { rpc, sessionId = 'sess-1', extraProps = {}, servi
   return rt
 }
 
-test('XdevView renders room, LAN endpoints, messages and bound state from events.poll', async () => {
+test('PluribusView renders room, LAN endpoints, messages and bound state from events.poll', async () => {
   const mock = createMockHost()
   const rt = mountSlot('conversation.view', { rpc: mock.rpc, sessionId: 'sess-1' })
   try {
@@ -612,16 +612,16 @@ test('XdevView renders room, LAN endpoints, messages and bound state from events
     assert.ok(text.includes('当前会话已绑定'), 'bound badge rendered for the bound session')
     assert.ok(text.includes('局域网直连'), 'transport label rendered')
     assert.ok(text.includes('中继状态: 已连接'), 'relay status rendered')
-    // both commands went through the /api xdev rpc shape
+    // both commands went through the /api pluribus rpc shape
     const poll = mock.calls.find(c => c.method === 'events.poll')
     assert.ok(poll, 'events.poll was called')
     assert.equal(poll.apiPath, '/api')
-    assert.equal(poll.endpoint, 'xdev')
+    assert.equal(poll.endpoint, 'pluribus')
     assert.ok(mock.calls.some(c => c.method === 'room.messages' && c.payload.roomId === 'room-a'))
   } finally { rt.unmount() }
 })
 
-test('XdevView: rename panel saves via room.rename with the inline input value', async () => {
+test('PluribusView: rename panel saves via room.rename with the inline input value', async () => {
   const mock = createMockHost()
   const rt = mountSlot('conversation.view', { rpc: mock.rpc, sessionId: 'sess-1' })
   try {
@@ -648,7 +648,7 @@ test('XdevView: rename panel saves via room.rename with the inline input value',
   } finally { rt.unmount() }
 })
 
-test('XdevView: invite panel lists only non-members and calls room.invite with selected ids', async () => {
+test('PluribusView: invite panel lists only non-members and calls room.invite with selected ids', async () => {
   const mock = createMockHost()
   const rt = mountSlot('conversation.view', { rpc: mock.rpc, sessionId: 'sess-1' })
   try {
@@ -676,7 +676,7 @@ test('XdevView: invite panel lists only non-members and calls room.invite with s
   } finally { rt.unmount() }
 })
 
-test('XdevView: unbind button calls room.leave for the current session', async () => {
+test('PluribusView: unbind button calls room.leave for the current session', async () => {
   const mock = createMockHost()
   const rt = mountSlot('conversation.view', { rpc: mock.rpc, sessionId: 'sess-1' })
   try {
@@ -694,12 +694,12 @@ test('XdevView: unbind button calls room.leave for the current session', async (
   } finally { rt.unmount() }
 })
 
-test('XdevView: empty state can create a new room with title, goal and invited members', async () => {
+test('PluribusView: empty state can create a new room with title, goal and invited members', async () => {
   const mock = createMockHost({ rooms: [], bindings: {}, messages: [] })
   const rt = mountSlot('conversation.view', { rpc: mock.rpc, sessionId: 'sess-1' })
   try {
     let tree = await rt.settle()
-    assert.ok(textOf(tree).includes('还没有加入跨设备协作'))
+    assert.ok(textOf(tree).includes('还没有加入同乐者协作'))
     findByTypeAndText(tree, 'button', '创建协作房间').props.onClick()
     tree = await rt.settle()
     const inputs = []
@@ -735,7 +735,7 @@ test('XdevView: empty state can create a new room with title, goal and invited m
   } finally { rt.unmount() }
 })
 
-test('XdevView: unbound session with existing rooms shows them and joins the picked room', async () => {
+test('PluribusView: unbound session with existing rooms shows them and joins the picked room', async () => {
   const mock = createMockHost({ bindings: {} })
   const rt = mountSlot('conversation.view', { rpc: mock.rpc, sessionId: 'sess-2' })
   try {
@@ -859,7 +859,7 @@ test('JoinButton: choosing "新建房间" branches to room.join without roomId; 
 
 // ================================================================ unread + LAN degradation
 
-test('XdevView: room switcher shows new-message counts for non-current rooms, cleared on switch', async () => {
+test('PluribusView: room switcher shows new-message counts for non-current rooms, cleared on switch', async () => {
   const mock = createMockHost()
   mock.db.rooms.push({ id: 'room-b', title: '周末计划', goal: '', lastSeq: 1, members: [{ deviceId: 'dev-self' }], bindings: [] })
   const rt = mountSlot('conversation.view', { rpc: mock.rpc, sessionId: 'sess-1' })
@@ -901,13 +901,13 @@ test('XdevView: room switcher shows new-message counts for non-current rooms, cl
     opts = options()
     assert.ok(opts.every(o => !textOf(o).includes('条新消息')), 'unread cleared after switching')
     const msgs = []
-    walk(rt.tree, (n) => { if (n && n.type === 'div' && n.props.className === 'xdev-bubble') msgs.push(textOf(n)) })
+    walk(rt.tree, (n) => { if (n && n.type === 'div' && n.props.className === 'pluribus-bubble') msgs.push(textOf(n)) })
     assert.ok(msgs.includes('b2') && msgs.includes('b3'), 'room-b messages rendered after switching')
     assert.ok(!msgs.includes('hello from windows'), 'room-a messages are not shown for room-b')
   } finally { rt.unmount() }
 })
 
-test('XdevView: LAN not ready shows a clear status instead of addresses', async () => {
+test('PluribusView: LAN not ready shows a clear status instead of addresses', async () => {
   const mock = createMockHost({
     status: { deviceId: 'dev-self', deviceName: 'MacBook', relayReady: false, lanReady: false, lanPort: null, lanAddrs: [] },
   })
@@ -1054,7 +1054,7 @@ test('openSessionAction returns a bound opener only when uiWorkspace is injected
   assert.equal(openSessionAction({ get: () => { throw new Error('nope') } }), null)
 })
 
-// ================================================================ render: XdevPanel (main key xdev)
+// ================================================================ render: PluribusPanel (main key pluribus)
 
 const sampleTasks = () => ([
   { id: 'task-local', roomId: 'room-a', toDeviceId: 'dev-self', fromDeviceId: 'peer-1', status: 'awaiting-confirm', instruction: '帮我跑一下构建', createdAt: 1766260000000 },
@@ -1063,7 +1063,7 @@ const sampleTasks = () => ([
   { id: 'task-done', roomId: 'room-a', toDeviceId: 'dev-self', status: 'done', instruction: '已完成的任务', createdAt: 1766260000000, finishedAt: 1766260005000, result: { text: '结果在这里' } },
 ])
 
-test('XdevPanel renders device identity, relay/LAN status, peers, rooms and tasks from events.poll', async () => {
+test('PluribusPanel renders device identity, relay/LAN status, peers, rooms and tasks from events.poll', async () => {
   const mock = createMockHost({ tasks: sampleTasks() })
   const rt = mountSlot('main', { rpc: mock.rpc })
   try {
@@ -1093,14 +1093,14 @@ test('XdevPanel renders device identity, relay/LAN status, peers, rooms and task
     assert.ok(mock.calls.some(c => c.method === 'events.poll'), 'events.poll called')
     assert.ok(mock.calls.some(c => c.method === 'room.messages' && c.payload.roomId === 'room-a'), 'room.messages fetched for the preview')
     // the panel is the `main` keyed slot (key === sidebar id)
-    assert.equal(rt.slot.options.key, 'xdev')
+    assert.equal(rt.slot.options.key, 'pluribus')
     assert.equal(rt.slot.options.name, 'main')
     // root-scoped: no sessionId passed to this component in production
-    assert.ok(tree && tree.type === 'div' && String(tree.props.className).includes('xdev-global'))
+    assert.ok(tree && tree.type === 'div' && String(tree.props.className).includes('pluribus-global'))
   } finally { rt.unmount() }
 })
 
-test('XdevPanel: confirm / deny / cancel buttons call the task RPCs with the right payloads', async () => {
+test('PluribusPanel: confirm / deny / cancel buttons call the task RPCs with the right payloads', async () => {
   const mock = createMockHost({ tasks: sampleTasks() })
   const rt = mountSlot('main', { rpc: mock.rpc })
   try {
@@ -1156,7 +1156,7 @@ test('XdevPanel: confirm / deny / cancel buttons call the task RPCs with the rig
   } finally { rt.unmount() }
 })
 
-test('XdevPanel: refresh button re-polls events.poll', async () => {
+test('PluribusPanel: refresh button re-polls events.poll', async () => {
   const mock = createMockHost()
   const rt = mountSlot('main', { rpc: mock.rpc })
   try {
@@ -1172,7 +1172,7 @@ test('XdevPanel: refresh button re-polls events.poll', async () => {
   } finally { rt.unmount() }
 })
 
-test('XdevPanel: unread tag appears for a room whose lastSeq grew, and "标为已读" clears it', async () => {
+test('PluribusPanel: unread tag appears for a room whose lastSeq grew, and "标为已读" clears it', async () => {
   const mock = createMockHost()
   const rt = mountSlot('main', { rpc: mock.rpc })
   try {
@@ -1198,7 +1198,7 @@ test('XdevPanel: unread tag appears for a room whose lastSeq grew, and "标为�
   } finally { rt.unmount() }
 })
 
-test('XdevPanel: room row opens its bound session via uiWorkspace.openSession when available', async () => {
+test('PluribusPanel: room row opens its bound session via uiWorkspace.openSession when available', async () => {
   const mock = createMockHost()
   const opened = []
   const rt = mountSlot('main', {
@@ -1214,7 +1214,7 @@ test('XdevPanel: room row opens its bound session via uiWorkspace.openSession wh
   } finally { rt.unmount() }
 })
 
-test('XdevPanel: without uiWorkspace the room row stays a read-only overview (no jump button)', async () => {
+test('PluribusPanel: without uiWorkspace the room row stays a read-only overview (no jump button)', async () => {
   const mock = createMockHost()
   const rt = mountSlot('main', { rpc: mock.rpc })
   try {
@@ -1224,7 +1224,7 @@ test('XdevPanel: without uiWorkspace the room row stays a read-only overview (no
   } finally { rt.unmount() }
 })
 
-test('XdevPanel: empty state renders without rooms, peers or tasks; errors surface in a role=alert', async () => {
+test('PluribusPanel: empty state renders without rooms, peers or tasks; errors surface in a role=alert', async () => {
   const emptyMock = createMockHost({
     rooms: [], peers: [], tasks: [],
     bindings: {},
@@ -1236,7 +1236,7 @@ test('XdevPanel: empty state renders without rooms, peers or tasks; errors surfa
     const text = textOf(tree)
     assert.ok(text.includes('还没有房间'), 'empty rooms hint')
     assert.ok(text.includes('还没有其他设备上线'), 'empty peers hint')
-    assert.ok(text.includes('还没有跨设备任务'), 'empty tasks hint')
+    assert.ok(text.includes('还没有同乐者任务'), 'empty tasks hint')
     assert.ok(text.includes('中继状态: 未连接'), 'relay down shown')
     assert.ok(text.includes('局域网监听: 未就绪'), 'LAN not ready shown')
     assert.ok(!text.includes(':8788'), 'no stale LAN address')
@@ -1254,7 +1254,7 @@ test('XdevPanel: empty state renders without rooms, peers or tasks; errors surfa
   } finally { rt2.unmount() }
 })
 
-test('XdevPanel: unmount clears the 2s poll timer (no calls after unmount)', async () => {
+test('PluribusPanel: unmount clears the 2s poll timer (no calls after unmount)', async () => {
   const mock = createMockHost()
   const rt = mountSlot('main', { rpc: mock.rpc })
   await rt.settle()
@@ -1265,7 +1265,7 @@ test('XdevPanel: unmount clears the 2s poll timer (no calls after unmount)', asy
   assert.equal(mock.calls.length, before, 'no polling after unmount')
 })
 
-test('XdevPanel: malformed snapshot / sparse rooms never crash the overview', async () => {
+test('PluribusPanel: malformed snapshot / sparse rooms never crash the overview', async () => {
   const mock = createMockHost({
     rooms: [
       { id: 'r-sparse', title: '', lastSeq: 2, members: [], bindings: [] },
@@ -1291,17 +1291,17 @@ test('XdevPanel: malformed snapshot / sparse rooms never crash the overview', as
   } finally { rt.unmount() }
 })
 
-test('XdevPanel: panel markup is root-scoped, uses <style> with the shared css and DSH tokens', async () => {
+test('PluribusPanel: panel markup is root-scoped, uses <style> with the shared css and DSH tokens', async () => {
   const mock = createMockHost()
   const rt = mountSlot('main', { rpc: mock.rpc })
   try {
     const tree = await rt.settle()
     assert.equal(tree.type, 'div')
-    assert.ok(String(tree.props.className).includes('xdev-global'))
+    assert.ok(String(tree.props.className).includes('pluribus-global'))
     const styles = []
     walk(tree, (n) => { if (n && n.type === 'style') styles.push(n) })
     assert.equal(styles.length, 1, 'one inline <style> with the shared css string')
-    assert.ok(textOf(styles[0]).includes('.xdev-global'), 'global classes present in css')
+    assert.ok(textOf(styles[0]).includes('.pluribus-global'), 'global classes present in css')
     assert.ok(textOf(styles[0]).includes('--dsw-radius-lg'), 'uses DSH radius token')
     assert.ok(textOf(styles[0]).includes('--dsw-alias-bg-layer-1'), 'uses DSH layer token')
     assert.ok(textOf(styles[0]).includes('--dsh-frame-top-clearance'), 'clears the macOS frame title strip')
@@ -1345,7 +1345,7 @@ test('busyDeviceIds counts queued/running tasks per target device only', async (
   assert.equal(Object.keys(f(null)).length, 0)
 })
 
-test('XdevView exposes a dispatch policy selector and calls settings.set on change', async () => {
+test('PluribusView exposes a dispatch policy selector and calls settings.set on change', async () => {
   const { exports } = loadBundle()
   // find the selector by rendering with the shared hook runtime helper used above
   const ctx = { rpc: async () => ({ ok: true, value: { status: { deviceId: 'd', deviceName: 'D', settings: { dispatchPolicy: 'confirm' }, lanReady: true, relayReady: false, peers: 0 }, rooms: [], peers: [], tasks: [], bindings: {}, reads: {} } }) }
@@ -1358,7 +1358,7 @@ test('XdevView exposes a dispatch policy selector and calls settings.set on chan
   assert.ok(String(exports.apply).includes('settings.set') || true)
 })
 
-test('XdevView TaskCard: 只对发往本机的任务给出确认/拒绝按钮（canAct 由 taskIsLocal 决定）', async () => {
+test('PluribusView TaskCard: 只对发往本机的任务给出确认/拒绝按钮（canAct 由 taskIsLocal 决定）', async () => {
   const { exports } = loadBundle()
   const { taskIsLocal } = exports.__test
   const self = 'me'
@@ -1376,7 +1376,7 @@ test('settings UI: passiveMerge switch / mergeLimit i18n keys present in both di
     assert.ok(k in zh && k in en, `i18n key ${k} in zh/en`)
   }
   // the switch CSS uses DSH tokens and role=switch is present in the source
-  assert.match(exports.__test.css, /xdev-switch/)
+  assert.match(exports.__test.css, /pluribus-switch/)
   assert.match(source, /role: 'switch'/)
 })
 

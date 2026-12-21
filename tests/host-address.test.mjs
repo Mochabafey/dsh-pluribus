@@ -176,7 +176,7 @@ test('lanAddresses：公网 IPv4 仍作为候选端点返回（契约：只过�
 })
 
 test('lanReady=false 时 status.lanError 带 code/message；成功启动则 lanError=null', async (t) => {
-  const { XdevCore } = await import('../src/host/core.js')
+  const { PluribusCore } = await import('../src/host/core.js')
   const { mkdtempSync, rmSync } = await import('node:fs')
   const os2 = (await import('node:os')).default
   const path2 = (await import('node:path')).default
@@ -185,10 +185,10 @@ test('lanReady=false 时 status.lanError 带 code/message；成功启动则 lanE
   const blocker = net.createServer()
   await new Promise(r => blocker.listen(0, '0.0.0.0', r))
   const busyPort = blocker.address().port
-  const home = mkdtempSync(path2.join(os2.tmpdir(), 'xdev-lanerr-'))
+  const home = mkdtempSync(path2.join(os2.tmpdir(), 'pluribus-lanerr-'))
   process.env.DSH_HOME = home
   const ctx = { get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined }, logger: { warn() {} } }
-  const core = new XdevCore(ctx, { deviceName: 'Err', lan: false, lanPort: busyPort, lanPortTries: 1 }, console)
+  const core = new PluribusCore(ctx, { deviceName: 'Err', lan: false, lanPort: busyPort, lanPortTries: 1 }, console)
   await core.start()
   t.after(() => { core.stop(); blocker.close(); try { rmSync(home, { recursive: true, force: true }) } catch {} })
   await core.startLan()
