@@ -1446,3 +1446,27 @@ test('JoinButton injects its own css and follows DSH native header-action/menu t
     assert.ok(textOf(tree).includes('发布计划'))
   } finally { rt.unmount() }
 })
+
+test('native fidelity: switch/checkbox styles match DSH primitives and labels are localized', () => {
+  const { exports } = loadBundle()
+  const cssText = exports.__test.css
+  // Switch: 36px track, brand primary when on, 16px thumb travel, 2px focus offset.
+  assert.match(cssText, /\.pluribus-switch \{[^}]*width:36px[^}]*background:var\(--dsw-alias-border-l3\)/)
+  assert.match(cssText, /\.pluribus-switch\.on \{ background:var\(--dsw-alias-brand-primary\)/)
+  assert.match(cssText, /\.pluribus-switch-knob \{[^}]*width:16px[^}]*height:16px[^}]*background:var\(--dsw-alias-switch-thumb\)/)
+  assert.match(cssText, /\.pluribus-switch\.on \.pluribus-switch-knob \{ background:var\(--dsw-alias-label-primary-foreground\); transform:translateX\(16px\)/)
+  assert.match(cssText, /\.pluribus-switch:focus-visible \{[^}]*outline-offset:2px/)
+  // Checkbox: native appearance off, 16px, border-l4, primary fill when checked.
+  assert.match(cssText, /\.pluribus-check input \{[^}]*appearance:none;[^}]*width:16px; height:16px;[^}]*border:0\.5px solid var\(--dsw-alias-border-l4\)/)
+  assert.match(cssText, /\.pluribus-check input:checked \{[^}]*background:var\(--dsw-alias-button-primary-fill\)/)
+  // header focus rule must not be duplicated in the shared list anymore
+  assert.equal((cssText.match(/\.pluribus-header-btn:focus-visible/g) || []).length, 1)
+  // i18n keys exist in both dictionaries and are used instead of literals
+  const { dicts } = applyPlugin(exports)
+  for (const key of ['message.agent', 'message.self', 'task.unnamed']) {
+    assert.ok(dicts.pluribus.zh[key] && dicts.pluribus.en[key], `${key} localized`)
+  }
+  assert.equal(source.includes("className: 'pluribus-tag' }, 'Agent')"), false)
+  assert.equal(source.includes("className: 'pluribus-tag' }, 'self')"), false)
+  assert.equal(source.includes(": '任务')"), false)
+})

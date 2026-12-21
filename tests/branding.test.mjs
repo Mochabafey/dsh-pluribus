@@ -15,7 +15,7 @@ const pkg = JSON.parse(read('package.json'))
 
 test('package + locale metadata use Pluribus (同乐者)', () => {
   assert.equal(pkg.name, '@local/pluribus')
-  assert.equal(pkg.version, '0.2.1')
+  assert.equal(pkg.version, '0.2.2')
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.dshGo.title.zh, '同乐者')
   assert.equal(pkg.dshGo.title.en, 'Pluribus')

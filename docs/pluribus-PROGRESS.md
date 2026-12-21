@@ -4,6 +4,15 @@
 > 每轮做完事情后，在本文件顶部追加一条「最新状态」，不要删除历史。本文件原名 `cross-device-dsh-plugin-PROGRESS.md`。
 > 相关文档：[PLAN](pluribus-PLAN.md)（设计与里程碑）、[IDEAS](pluribus-IDEAS.md)（待办/缺陷/想法）。
 
+## 最新状态（2026-12-21，v0.2.2 按 DSH 原生组件对齐控件细节）
+
+- 来源：pluribus-review 审计的 P1 项；按安装版 `dsh-client-ui-primitives` 源码对齐：
+  - Switch → 原生 `Switch.module.css`：36px 轨道：`--dsw-alias-border-l3`；开：`--dsw-alias-brand-primary`；滑块 16px、`--dsw-alias-switch-thumb`、开时 `--dsw-alias-label-primary-foreground` 且 `translateX(16px)`；focus-visible offset 2px。
+  - Checkbox → 原生 `Checkbox.module.css`：`appearance:none`、16px、`0.5px solid var(--dsw-alias-border-l4)`、`--dsw-radius-xs`、选中 `--dsw-alias-button-primary-fill` + 勾形；focus-visible offset 2px；行间距 8px、13px 字。
+  - 去掉重复的 `.pluribus-header-btn:focus-visible`；补齐硬编码文案的 i18n（`message.agent`/`message.self`/`task.unnamed`，zh/en 各 3 key）。
+- 新增 native fidelity 回归测试 1 项（client 49 项）；全套 **168/168**。DSH Go check zh 通过。
+- 仍为 P1 未做（记录在 IDEAS）：`<select>` 未覆盖 appearance、Input 高 32px vs 原生 14px 字、TaskCard 按钮无 type、菜单无 roving focus、全局页空态标题字号、`pluribus-global-sr` 死 CSS。
+
 ## 最新状态（2026-12-21，v0.2.1 修复会话头部按钮原生样式）
 
 - 用户截图反馈：会话页头部「加入协作」按钮是裸文本、下拉菜单是裸文字堆叠。根因：`JoinButton`（conversation.session.header.utilities）用了 `.pluribus-header-btn/.pluribus-menu` 等类名，但组件自身没渲染 `<style>{css}</style>`；只有「同乐者」标签页与全局面板渲染了 CSS，所以在「对话」标签下（仅 JoinButton 挂载）样式全丢。

@@ -93,6 +93,9 @@ window.__ModuleLoader__.load({
       'status.peers': '在线设备',
       'message.empty': '还没有消息',
       'message.snapshot': '会话快照',
+      'message.agent': 'Agent',
+      'message.self': '本机',
+      'task.unnamed': '任务',
       'error': '出错了',
       'loading': '加载中…',
       'transport.lan': '局域网直连',
@@ -203,6 +206,9 @@ window.__ModuleLoader__.load({
       'status.peers': 'Online devices',
       'message.empty': 'No messages yet',
       'message.snapshot': 'Session snapshot',
+      'message.agent': 'Agent',
+      'message.self': 'This device',
+      'task.unnamed': 'Task',
       'error': 'Error',
       'loading': 'Loading…',
       'transport.lan': 'LAN direct',
@@ -245,7 +251,7 @@ window.__ModuleLoader__.load({
 .pluribus-btn.primary:hover:not(:disabled) { background:var(--dsw-alias-button-primary-hover); }
 .pluribus-btn.sm { height:28px; padding:0 10px; font-size:12px; line-height:18px; border-radius:var(--dsw-radius-sm); }
 .pluribus-select { height:32px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); border:0.5px solid var(--dsw-alias-border-l4); border-radius:var(--dsw-radius-md); padding:0 8px; font-size:12px; max-width:240px; }
-.pluribus-select:focus-visible, .pluribus-textarea:focus-visible, .pluribus-input:focus-visible, .pluribus-btn:focus-visible, .pluribus-header-btn:focus-visible, .pluribus-menu-item:focus-visible, .pluribus-check input:focus-visible, .pluribus-global-link:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
+.pluribus-select:focus-visible, .pluribus-textarea:focus-visible, .pluribus-input:focus-visible, .pluribus-btn:focus-visible, .pluribus-global-link:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
 .pluribus-body { flex:1; min-height:0; display:flex; }
 .pluribus-main { flex:1; min-width:0; display:flex; flex-direction:column; }
 .pluribus-list { flex:1; min-height:0; overflow:auto; padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
@@ -282,11 +288,11 @@ window.__ModuleLoader__.load({
 .pluribus-dot { width:7px; height:7px; border-radius:50%; background:var(--dsw-alias-state-idle-primary); flex:none; }
 .pluribus-dot.on { background:var(--dsw-alias-state-success-primary); }
 .pluribus-muted { color:var(--dsw-alias-label-secondary); font-size:11px; }
-.pluribus-switch { width:34px; height:20px; padding:2px; border:none; border-radius:999px; background:var(--dsw-alias-bg-layer-2); display:inline-flex; align-items:center; cursor:pointer; flex:none; box-sizing:border-box; }
-.pluribus-switch.on { background:var(--dsw-alias-button-primary-fill); }
-.pluribus-switch-knob { width:16px; height:16px; border-radius:50%; background:var(--dsw-alias-bg-layer-3); transition:transform .12s ease; display:block; }
-.pluribus-switch.on .pluribus-switch-knob { transform:translateX(14px); }
-.pluribus-switch:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
+.pluribus-switch { width:36px; height:20px; padding:2px; border:none; border-radius:999px; background:var(--dsw-alias-border-l3); display:inline-flex; align-items:center; cursor:pointer; flex:none; box-sizing:border-box; }
+.pluribus-switch.on { background:var(--dsw-alias-brand-primary); }
+.pluribus-switch-knob { width:16px; height:16px; border-radius:50%; background:var(--dsw-alias-switch-thumb); transition:transform 120ms ease; display:block; }
+.pluribus-switch.on .pluribus-switch-knob { background:var(--dsw-alias-label-primary-foreground); transform:translateX(16px); }
+.pluribus-switch:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px; }
 .pluribus-header-btn { box-sizing:border-box; display:inline-flex; align-items:center; gap:4px; height:24px; max-width:280px; padding:0 8px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:999px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; line-height:18px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; -webkit-app-region:no-drag; }
 .pluribus-header-btn-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @media (hover: hover) { .pluribus-header-btn:hover:not(:disabled) { background:var(--dsw-alias-bg-layer-2); } }
@@ -313,8 +319,11 @@ window.__ModuleLoader__.load({
 .pluribus-field { display:flex; flex-direction:column; gap:4px; }
 .pluribus-label { font-size:11px; color:var(--dsw-alias-label-secondary); }
 .pluribus-checks { display:flex; flex-direction:column; gap:2px; max-height:140px; overflow:auto; }
-.pluribus-check { display:flex; align-items:center; gap:6px; padding:3px 0; font-size:12px; cursor:pointer; }
-.pluribus-check input { margin:0; accent-color:var(--dsw-alias-state-business-primary); }
+.pluribus-check { display:flex; align-items:center; gap:8px; padding:3px 0; font-size:13px; line-height:20px; cursor:pointer; }
+.pluribus-check input { appearance:none; -webkit-appearance:none; box-sizing:border-box; flex:none; width:16px; height:16px; margin:0; border:0.5px solid var(--dsw-alias-border-l4); border-radius:var(--dsw-radius-xs); background:var(--dsw-alias-bg-layer-1); cursor:inherit; position:relative; }
+.pluribus-check input:checked { border-color:var(--dsw-alias-button-primary-fill); background:var(--dsw-alias-button-primary-fill); }
+.pluribus-check input:checked::after { content:''; position:absolute; left:4.5px; top:1.5px; width:4.5px; height:8.5px; border:solid var(--dsw-alias-label-primary-foreground); border-width:0 1.6px 1.6px 0; transform:rotate(42deg); }
+.pluribus-check input:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px; }
 .pluribus-panel-actions { display:flex; gap:6px; align-items:center; }
 .pluribus-lan-addr { margin:0; }
 .pluribus-code { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12px; padding:2px 6px; border-radius:var(--dsw-radius-sm); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); user-select:text; cursor:text; }
@@ -588,7 +597,7 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       const active = !['done', 'failed', 'cancelled', 'rejected'].includes(task.status)
       return h('div', { className: 'pluribus-task' },
         h('div', { className: 'pluribus-task-head' },
-          h('span', null, task.instruction ? (task.instruction.length > 60 ? `${task.instruction.slice(0, 60)}…` : task.instruction) : '任务'),
+          h('span', null, task.instruction ? (task.instruction.length > 60 ? `${task.instruction.slice(0, 60)}…` : task.instruction) : t('task.unnamed')),
           h('span', { className: `pluribus-tag ${task.status}` }, statusLabel(t, task.status)),
         ),
         task.result?.text ? h('div', { className: 'pluribus-bubble' }, task.result.text) : null,
@@ -914,7 +923,7 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
                 return h('div', { key: msg.id, className: `pluribus-msg ${self ? 'self' : ''} ${system ? 'system' : ''} ${agent ? 'agent' : ''}` },
                   h('div', { className: 'pluribus-meta' },
                     h('span', null, msg.sender?.name || msg.sender?.deviceId || '?'),
-                    msg.sender?.kind === 'agent' ? h('span', { className: 'pluribus-tag' }, 'Agent') : null,
+                    msg.sender?.kind === 'agent' ? h('span', { className: 'pluribus-tag' }, t('message.agent')) : null,
                     msg.kind === 'snapshot' ? h('span', { className: 'pluribus-tag' }, t('message.snapshot')) : null,
                     msg.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
                     msg.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
@@ -950,7 +959,7 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
                 p.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
                 p.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
                 p.transport && p.transport !== 'lan' && p.transport !== 'relay' ? h('span', { className: 'pluribus-tag' }, t('transport.unknown')) : null,
-                p.deviceId === state.status?.deviceId ? h('span', { className: 'pluribus-tag' }, 'self') : null,
+                p.deviceId === state.status?.deviceId ? h('span', { className: 'pluribus-tag' }, t('message.self')) : null,
               )),
               (room?.members || []).filter(m => m.deviceId !== state.status?.deviceId && !state.peers.some(p => p.deviceId === m.deviceId))
                 .map(m => h('div', { key: m.deviceId, className: 'pluribus-row' },
