@@ -287,10 +287,10 @@ function registerTools(ctx, core) {
     tool('pluribus_cancel_task', 'Cancel a queued or running cross-device task.',
       { properties: { taskId: { type: 'string', description: 'Task id.' } }, required: ['taskId'] },
       (args) => ({ task: core.cancelTask(args.taskId) })),
-    tool('pluribus_join_session', 'Join this conversation to a collaboration room so other devices\' room messages show up in it and the model can read them. With no roomId a new room is created. Use pluribus_list_rooms first to see existing rooms.',
+    tool('pluribus_join_session', 'Join this conversation to a collaboration room so other devices\' room messages show up in it and the model can read them. With no roomId the default 「同乐者」 room is joined. Use pluribus_list_rooms first to see existing rooms.',
       {
         properties: {
-          roomId: { type: 'string', description: 'Room id to join. Omit to create a new room for this session.' },
+          roomId: { type: 'string', description: 'Room id to join. Omit to join the default 「同乐者」 room.' },
           title: { type: 'string', description: 'New room title when roomId is omitted, or the session title to show to peers.' },
         },
       },

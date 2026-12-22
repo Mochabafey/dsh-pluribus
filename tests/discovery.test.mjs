@@ -318,3 +318,18 @@ test('sendAddresses 字符串形式使用绑定端口；getBeacon 可覆盖信�
   assert.deepEqual(svc._targets(), [{ host: '127.0.0.1', port }])
   assert.equal(svc.sendBeacon(), 1)
 })
+
+test('send failure warnings are throttled per target (no log spam on unreachable broadcast)', async (t) => {
+  const calls = []
+  const { core } = makeCore('d-throttle', 'Throttle', 8788)
+  core.log = { warn: (...a) => calls.push(a.join(' ')) }
+  const svc = new DiscoveryService(core, { port: 0, host: '127.0.0.1', intervalMs: 60_000, sendAddresses: [] })
+  const p = await svc.start()
+  t.after(() => { try { svc.stop() } catch {} })
+  // 198.51.100.255 (TEST-NET-2 broadcast) is unroutable here; use an invalid port to force a sync send error too.
+  svc._sendError('198.51.100.255', p, new Error('EHOSTUNREACH'))
+  svc._sendError('198.51.100.255', p, new Error('EHOSTUNREACH'))
+  svc._sendError('198.51.100.255', p, new Error('EHOSTUNREACH'))
+  svc._sendError('198.51.100.255', 1, new Error('EHOSTUNREACH'))
+  assert.equal(calls.filter(c => c.includes('198.51.100.255')).length, 2, 'one warning per target per minute')
+})

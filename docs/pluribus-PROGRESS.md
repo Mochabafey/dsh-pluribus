@@ -13,7 +13,7 @@
 - W2：core-a 自有 5 文件 81/81；波次边界全量 236 项中 1 失败（lan-rpc 旧断言 `lan.pair` 返回 `{dialing:true}` → 现为 Promise<boolean>，主会话改断言）→ **236/236**。
 - W3：core-b 自有 5 文件 39/39；波次边界全量 **251/251**。
 - W4：surface-b rpc-contract 6 + command-pluribus 8（另 tool-join 6 绿）；client 69/69（client 61 + branding 8）；dshgo 19/19。主会话修 `tests/tools-lossless.test.mjs` 计数 14→18 并补 4 个新工具调用；版本 0.2.2→0.3.0（branding/dshgo 断言同步）。
-- W5：全量 `node --test tests/` → **294 tests / 294 pass / 0 fail**（基线 168 不回退）。
+- W5：全量 `node --test tests/` → **295 tests / 295 pass / 0 fail**（基线 168 不回退）。
 
 **改了哪些文件**
 - 新增：`src/host/discovery.js`、`tests/discovery.test.mjs`、`tests/tools-lossless.test.mjs`、`tests/rpc-contract.test.mjs`、`tests/command-pluribus.test.mjs`。

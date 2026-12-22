@@ -312,6 +312,17 @@ export class DiscoveryService {
     return out
   }
 
+  /** Log a send failure at most once per minute per target (broadcast often fails on hosts without a route). */
+  _sendError(host, port, error) {
+    const nowMs = Date.now()
+    const key = `${host}:${port}`
+    this._warnedAt = this._warnedAt || new Map()
+    const last = this._warnedAt.get(key) || 0
+    if (nowMs - last < 60_000) return
+    this._warnedAt.set(key, nowMs)
+    this.log?.warn?.(`[pluribus] discovery send to ${host}:${port} failed: ${error?.message || error}`)
+  }
+
   _send(obj, host, port) {
     const socket = this.socket
     if (!socket || !this.started) return false
@@ -319,11 +330,11 @@ export class DiscoveryService {
     try { buffer = Buffer.from(JSON.stringify(obj), 'utf8') } catch { return false }
     try {
       socket.send(buffer, port, host, (error) => {
-        if (error) this.log?.warn?.(`[pluribus] discovery send to ${host}:${port} failed: ${error?.message || error}`)
+        if (error) this._sendError(host, port, error)
       })
       return true
     } catch (error) {
-      this.log?.warn?.(`[pluribus] discovery send to ${host}:${port} failed: ${error?.message || error}`)
+      this._sendError(host, port, error)
       return false
     }
   }

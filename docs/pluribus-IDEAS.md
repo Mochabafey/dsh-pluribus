@@ -13,7 +13,7 @@
 ## 已完成（v0.3.0 返工，2026-12-23）
 
 - [x] v3 返工：原生会话承载（删除 conversation.view / header capsule，新增 @ 按钮/成员浮层/来源头/placeholder/dock/配对弹窗）；`@` 派发（文本任务 + 白名单 `/指令` 静默执行）；原生 `user/message` 上行 + 对端下行 + `turn/end` 回复同步；UDP 自动发现 + 邀请配对 + 等待配对弹窗；管理页重写（配对/设备/分组/房间/任务/设置，二次确认）；分组 sync LWW；`room.delete`/`room.kick`/`peer.remove`/blocked；工具 18 个；RPC 新增；`/pluribus` 命令；DSH Go 单入口 + 四区面板 + on(id)；设备名 hostname/重名后缀/`dispatchPolicy: confirm`→`auto` 迁移。
-- [x] 全量 **294/294**（基线 168）。
+- [x] 全量 **295/295**（基线 168）。
 
 ## 待验证 / 待办（v0.3.0 之后）
 
