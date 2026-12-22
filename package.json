@@ -1,6 +1,6 @@
 {
   "name": "@local/pluribus",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "private": true,
   "description": "Pluribus (同乐者) — cross-device collaboration for DeepSeek Harness: relay-assisted device mesh, room chat, @agent dispatch, session join and shared chat history.",
   "type": "module",
@@ -50,14 +50,6 @@
     },
     "icon": "team",
     "contributes": {
-      "composer.strip": [
-        {
-          "id": "pluribus-status",
-          "icon": "team",
-          "text": "同乐者",
-          "panel": "pluribus"
-        }
-      ],
       "panels": [
         {
           "id": "pluribus",

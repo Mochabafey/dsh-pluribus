@@ -4,6 +4,40 @@
 > 每轮做完事情后，在本文件顶部追加一条「最新状态」，不要删除历史。本文件原名 `cross-device-dsh-plugin-PROGRESS.md`。
 > 相关文档：[PLAN](pluribus-PLAN.md)（设计与里程碑）、[IDEAS](pluribus-IDEAS.md)（待办/缺陷/想法）。
 
+## 最新状态（2026-12-23，v0.3.0 返工：@ 派发 · 原生会话承载 · 自动发现配对）
+
+按 [REWORK v3](pluribus-REWORK-PLAN-v3.md) 执行，按波次串行派发子代理（W1 protocol/transport/surface-a 并行 → W2 core-a → W3 core-b → W4 surface-b/client/dshgo 并行 → W5 主会话集成）。
+
+**波次与测试**
+- W1：protocol 19/19、transport 42/42（lan 18、lan-rpc 1、discovery 11、relay 12）、surface-a 11/11；波次边界全量 **208/208**。
+- W2：core-a 自有 5 文件 81/81；波次边界全量 236 项中 1 失败（lan-rpc 旧断言 `lan.pair` 返回 `{dialing:true}` → 现为 Promise<boolean>，主会话改断言）→ **236/236**。
+- W3：core-b 自有 5 文件 39/39；波次边界全量 **251/251**。
+- W4：surface-b rpc-contract 6 + command-pluribus 8（另 tool-join 6 绿）；client 69/69（client 61 + branding 8）；dshgo 19/19。主会话修 `tests/tools-lossless.test.mjs` 计数 14→18 并补 4 个新工具调用；版本 0.2.2→0.3.0（branding/dshgo 断言同步）。
+- W5：全量 `node --test tests/` → **294 tests / 294 pass / 0 fail**（基线 168 不回退）。
+
+**改了哪些文件**
+- 新增：`src/host/discovery.js`、`tests/discovery.test.mjs`、`tests/tools-lossless.test.mjs`、`tests/rpc-contract.test.mjs`、`tests/command-pluribus.test.mjs`。
+- 改：`src/shared/protocol.js`、`src/host/lan.js`、`src/host/core.js`、`index.js`、`client.js`、`src/host/dshgo.js`、`views/pluribus.json`、`cordis.patch.yml`、`package.json`（version 0.3.0 + dshGo 单一入口）、`locale/zh.json`、`locale/en.json`、`README.md`、`docs/DETAIL.md`、`docs/pluribus-PROGRESS.md`、`docs/pluribus-IDEAS.md`；测试文件 host-address / rename-compat / read-cursor / messaging / host-extra / task-lifecycle / merge-roundtrip / snapshot / encryption / fuzz（仅 task-lifecycle 有新增；其余保持）/ tool-join / tools-lossless / client / branding / dshgo / lan / lan-rpc / relay / protocol；3 份 v3 计划 docs 加入仓库。
+
+**功能要点**
+- 协议：`parseMentions` 重写（最长优先、可含空格名、deviceId、边界、`@all/@全体/@全体成员`）；`stripMentions(text, matched)` 精确剥离；新增 `resolveTargets`；FRAME 新增 9 个（pair.* / group.sync / dispatch / room.deleted / room.memberRemoved / peer.blocked）。
+- 传输：`lan.js` 重写（expectDeviceId=null 以 welcome.deviceId 绑定、心跳 10s/30s 超时、统一 conn 路由、port 0 支持）；`discovery.js` UDP 信标（8789，5s，15s 过期；校验不可信输入；单播 pair.invite）。relay 无 FRAME 白名单，原样透传（测试钉住）。
+- 核心：`onlineOf` 30s 在线性；`dialLanPeers` 12s 定时；onLanState→flushOutbox+syncRoomHistoryAfterConnect；`pairViaLan` Promise<boolean>；DiscoveryService 接入；`invitePair/listPairInvites/respondPairInvite`；dispatchPolicy 默认 auto（旧 confirm 迁移）；发送端 sent 占位 task；`ensureDefaultRoom`（id `room-default`，标题「同乐者」，joinSession 无 roomId/新配对自动加入）；设备名默认 `os.hostname()`、`DSH Device` 迁移、setDeviceName 校验、重名显示后缀；`groups` CRUD + `group.sync` LWW（rev/tombstone）；`dispatch` 文本/静默指令（白名单 goal/plan，silent handler / logged execute）/链深；原生 `user/message`（仅 source.kind==='user'）上行；对端消息下行、进入/离开提示；`turn/end` agent-reply 同步（task 在跑跳过）；`deleteRoom/kickMember/removePeer/blocked` 过滤。
+- 表面：工具 14→18（`pluribus_delete_room`/`pluribus_kick_device`/`pluribus_list_groups`/`pluribus_manage_group`），`tool()` 返回值 JSON 往返 lossless；RPC 新增 §10.3 全部；`/pluribus join|leave|say|pair|status|group …` 命令（不产生模型消息）。
+- 客户端：删除 `conversation.view`/`conversation.session.header.utilities`；新增 6 个原生槽位（`pluribus-at`、`pluribus-members`、`chat.user.before` 来源头、placeholder、`pluribus-tasks`、`shell.overlay` 配对弹窗）+ 管理页 `main`/`sidebar.panellist` 重写（配对/设备/分组/房间/任务/设置；改名草稿不被 poll 覆盖；破坏性操作二次确认）。
+- DSH Go：单一入口 `composer.actions`（删 `composer.strip`），`on('pluribus-open')` 处理器；面板四区（配对/设备/分组/房间）；`views/pluribus.json` v1 静态兜底无 `$` 绑定；扫码能力降级（无 camera/scan bridge 时显示地址+码+手动表单）待验证。
+
+**真机验证**
+- 用 plugin_manager 对 `include:pluribus` 做 disable→enable 重载后：`/healthz` 的 name 变成 `huangdashideMacBook-Pro`（hostname 迁移生效）；state 出现 groups/blocked/pendingInvites，settings 变为 dispatchPolicy auto / remoteCommandMode silent / syncAgentReplies true / commandWhitelist [goal,plan]。
+- 工具列表重新可见 18 个 `pluribus_*` 工具；client Slots 树里 `pluribus-at`(60)、`pluribus-members`(10)、`pluribus-tasks`(20)、`pluribus.pair-request` 都 active；`conversation.view` 不再有 pluribus occupant；`main`/`sidebar.panellist` 已注册。DSH 版本 0.3.0-rc.3。
+- 实机日志仅出现 UDP 广播 `EHOSTUNREACH 255.255.255.255:8789`（本机环境广播不通，属已知外部条件），无插件加载/注册错误。
+- 未验证：对端 Linux `192.168.5.62:8788` 离线 → 双端实机验收（发现→邀请→弹窗填码→默认房→原生输入→@ 派发→回显）待做；DSH Go 真实 bridge 的 on(id)/v2 form/扫码待验证。
+
+**未决 / 已知外部条件**
+- 对端离线；relayUrl 为空；dispatchPolicy 保持 auto。防火墙需放行 TCP 8788 + UDP 8789；跨网段广播可能不通，保留手动 IP+配对码。
+- DSH Go 扫码本机无法验证。
+- 客户端 client.js 改动需刷新 Web GUI 才生效（本轮通过 Slots inspect 已确认新槽位 active，未做人工点击 UI 验证）。
+
 ## 最新状态（2026-12-21，v0.2.2 按 DSH 原生组件对齐控件细节）
 
 - 来源：pluribus-review 审计的 P1 项；按安装版 `dsh-client-ui-primitives` 源码对齐：

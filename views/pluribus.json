@@ -5,56 +5,26 @@
   "children": [
     {
       "type": "text",
-      "text": "群聊、@ 其他设备 Agent 与并入会话的完整界面在 DSH 对话页的「同乐者」标签页中（本机引擎模式可直接使用）。完整房间、@ 提及与加入会话界面位于对话页的同乐者标签。"
+      "text": "同乐者 · Pluribus"
     },
     {
-      "type": "list",
-      "items": [
-        {
-          "title": "打开同乐者页面 / Open Pluribus view",
-          "subtitle": "对话页 → 同乐者  ·  Conversation → Pluribus",
-          "icon": "chat",
-          "action": {
-            "id": "open-pluribus"
-          }
-        },
-        {
-          "title": "加入协作 / Join collaboration",
-          "subtitle": "会话标题栏按钮，把当前会话并入房间  ·  header button that binds this session to a room",
-          "icon": "mention"
-        },
-        {
-          "title": "让 Agent 干活 / Ask another agent",
-          "subtitle": "在房间消息里 @设备名  ·  mention @DeviceName in a room message",
-          "icon": "agent"
-        }
-      ]
+      "type": "text",
+      "text": "配对 / 设备 / 分组 / 房间。Pairing / Devices / Groups / Rooms."
     },
     {
-      "type": "keyValue",
-      "items": [
-        [
-          "本机 / This device",
-          "status.deviceName"
-        ],
-        [
-          "中继 / Relay",
-          "status.relayReady"
-        ],
-        [
-          "局域网直连 / LAN direct",
-          "status.lanReady"
-        ],
-        [
-          "在线设备 / Peers",
-          "status.peers"
-        ]
-      ]
+      "type": "text",
+      "text": "这是无 bridge 时的静态兜底说明。完整管理请打开 DSH 的同乐者页面（侧栏「同乐者」）。 This is the static fallback shown when no dsh-go bridge is present. Open the Pluribus page in DSH (sidebar → Pluribus) for the full management UI.",
+      "tone": "muted"
     },
     {
       "type": "callout",
       "tone": "info",
-      "text": "手机本机模式下，插件作为普通 DSH 插件运行；远程模式请改用桌面端或浏览器里的同乐者页面。 On the on-device engine the plugin runs as a normal DSH plugin; on a relay host use the Pluribus page in the desktop or browser client."
+      "text": "配对：对方在「同乐者 → 配对」输入本机地址和配对码；或在局域网发现列表里邀请。 QR 扫码需要 bridge 摄像头能力，当前构建未提供，已降级为地址 + 配对码文本。 Pairing: on the other device use Pluribus → Pairing with this address and code, or invite from the nearby list. QR scanning needs a bridge camera capability, which current builds do not offer, so it degrades to address + code text."
+    },
+    {
+      "type": "text",
+      "text": "让 Agent 干活：在房间消息里 @设备名 / 分组名，例如 @设备2 跑测试。 Ask another agent: mention @DeviceName in a room message, e.g. @Device2 run the tests.",
+      "tone": "muted"
     }
   ]
 }

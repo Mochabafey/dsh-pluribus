@@ -15,22 +15,21 @@ const pkg = JSON.parse(read('package.json'))
 
 test('package + locale metadata use Pluribus (同乐者)', () => {
   assert.equal(pkg.name, '@local/pluribus')
-  assert.equal(pkg.version, '0.2.2')
+  assert.equal(pkg.version, '0.3.0')
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.dshGo.title.zh, '同乐者')
   assert.equal(pkg.dshGo.title.en, 'Pluribus')
-  for (const strip of pkg.dshGo.contributes['composer.strip']) {
-    assert.match(strip.id, /^pluribus/)
-    assert.equal(strip.text, '同乐者')
-    assert.equal(strip.panel, 'pluribus')
-  }
+  // v3 P3: one single entry — composer.actions only; composer.strip is gone.
+  assert.equal(pkg.dshGo.contributes['composer.strip'], undefined, 'composer.strip removed (single entry)')
   for (const panel of pkg.dshGo.contributes.panels) {
     assert.equal(panel.id, 'pluribus')
     assert.equal(panel.title.zh, '同乐者')
     assert.equal(panel.title.en, 'Pluribus')
     assert.equal(panel.view, './views/pluribus.json')
   }
-  for (const action of pkg.dshGo.contributes['composer.actions']) {
+  const actions = pkg.dshGo.contributes['composer.actions'] || []
+  assert.ok(actions.length >= 1, 'composer.actions has at least one entry')
+  for (const action of actions) {
     assert.match(action.id, /^pluribus/)
     assert.equal(action.effect.page, 'panel:pluribus')
   }
@@ -54,12 +53,13 @@ test('bundle patch inserts the pluribus row named @local/pluribus', () => {
   assert.equal(/- id: xdev\b/.test(patch), false)
 })
 
-test('host entry registers 14 pluribus_* tools and no xdev_* tools', () => {
+test('host entry registers 18 pluribus_* tools and no xdev_* tools', () => {
   const src = read('index.js')
   const names = [...src.matchAll(/tool\('([a-z_]+)'/g)].map(m => m[1])
-  assert.equal(names.length, 14)
+  assert.equal(names.length, 18)
   assert.deepEqual(names.filter(n => !n.startsWith('pluribus_')), [])
-  for (const expected of ['pluribus_list_devices', 'pluribus_mention', 'pluribus_share_session_snapshot', 'pluribus_join_session', 'pluribus_leave_session']) {
+  for (const expected of ['pluribus_list_devices', 'pluribus_mention', 'pluribus_share_session_snapshot', 'pluribus_join_session', 'pluribus_leave_session',
+    'pluribus_delete_room', 'pluribus_kick_device', 'pluribus_list_groups', 'pluribus_manage_group']) {
     assert.ok(names.includes(expected), `missing ${expected}`)
   }
   assert.equal(/xdev_/.test(src), false, 'no legacy xdev_* tool names in index.js')
@@ -87,7 +87,16 @@ test('client bundle registers pluribus slots and uses the new brand + locale key
   const src = read('client.js')
   assert.equal(src.includes("id: '@local/pluribus'"), true)
   assert.equal(src.includes("id: '@local/dsh-xdev'"), false)
-  assert.match(src, /name: 'conversation\.view', id: 'pluribus'/)
+  // v3 1.8: no conversation tab, no header capsule; native-session slots instead.
+  assert.equal(/name: 'conversation\.view'/.test(src), false, 'conversation.view not registered')
+  assert.equal(/conversation\.session\.header\.utilities/.test(src), false, 'header utility not registered')
+  for (const name of ['conversation.input.left', 'conversation.input.overlay', 'conversation.chat.user.before', 'conversation.input.placeholder', 'conversation.composer.dock', 'shell.overlay']) {
+    assert.ok(src.includes(`name: '${name}'`), `client registers ${name}`)
+  }
+  assert.match(src, /name: 'conversation\.input\.left', id: 'pluribus-at', order: 60/)
+  assert.match(src, /name: 'conversation\.input\.overlay', id: 'pluribus-members', order: 10/)
+  assert.match(src, /name: 'conversation\.composer\.dock', id: 'pluribus-tasks', order: 20/)
+  assert.match(src, /name: 'shell\.overlay', id: 'pluribus\.pair-request'/)
   assert.match(src, /name: 'main', key: 'pluribus'/)
   assert.match(src, /name: 'sidebar\.panellist', id: 'pluribus'/)
   assert.equal(src.includes("'view.pluribus': '同乐者'"), true)

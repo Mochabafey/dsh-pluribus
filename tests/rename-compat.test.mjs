@@ -91,3 +91,121 @@ test('legacy xdev-* signatures still verify (message + LAN hello), forgeries sti
   // A random signature under neither challenge is rejected.
   assert.equal(a.acceptLanHello(b.deviceId, { ts, sig: Buffer.from('nope').toString('base64') }), false)
 })
+
+// ---------------------------------------------------------------------------
+// W2 迁移：DSH Device → hostname；dispatchPolicy confirm → auto；旧 state 无房间 → 默认房间
+// ---------------------------------------------------------------------------
+
+test("旧 state deviceName 'DSH Device' 启动时迁移为 os.hostname()（写回 state，重启后仍是 hostname）", async (t) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-name-migrate-'))
+  process.env.DSH_HOME = home
+  mkdirSync(path.join(home, 'storages', 'pluribus'), { recursive: true })
+  writeFileSync(path.join(home, 'storages', 'pluribus', 'state.json'), JSON.stringify({
+    deviceId: 'old-device', deviceName: 'DSH Device', rooms: {}, messages: {}, bindings: {}, peers: {},
+  }))
+  const core = new PluribusCore(ctx, { lan: false }, { warn() {} })
+  t.after(() => core.stop())
+  await core.start()
+  assert.equal(core.deviceName, os.hostname())
+  assert.equal(core.state.deviceName, os.hostname())
+  await core.saveState()
+  const saved = JSON.parse(readFileSync(path.join(home, 'storages', 'pluribus', 'state.json'), 'utf8'))
+  assert.equal(saved.deviceName, os.hostname())
+  // restart: the migrated name is kept (not re-migrated to the literal).
+  const again = new PluribusCore(ctx, { lan: false }, { warn() {} })
+  t.after(() => again.stop())
+  await again.start()
+  assert.equal(again.deviceName, os.hostname())
+})
+
+test("显式 config.deviceName 仍覆盖旧 'DSH Device' 迁移；用户自定义的名字不会被迁移覆盖", async (t) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-name-migrate2-'))
+  process.env.DSH_HOME = home
+  mkdirSync(path.join(home, 'storages', 'pluribus'), { recursive: true })
+  writeFileSync(path.join(home, 'storages', 'pluribus', 'state.json'), JSON.stringify({
+    deviceId: 'd1', deviceName: 'DSH Device', rooms: {}, messages: {}, bindings: {}, peers: {},
+  }))
+  const configured = new PluribusCore(ctx, { lan: false, deviceName: '自定义名' }, { warn() {} })
+  t.after(() => configured.stop())
+  await configured.start()
+  assert.equal(configured.deviceName, '自定义名')
+  const custom = new PluribusCore(ctx, { lan: false }, { warn() {} })
+  t.after(() => custom.stop())
+  await custom.start()
+  assert.equal(custom.deviceName, '自定义名', 'existing custom state name is not overwritten by the default')
+})
+
+test("旧 state dispatchPolicy 'confirm' 迁移为 'auto'；显式 config 仍生效；旧 state 无房间 → 默认全局房间", async (t) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-policy-migrate-'))
+  process.env.DSH_HOME = home
+  mkdirSync(path.join(home, 'storages', 'pluribus'), { recursive: true })
+  writeFileSync(path.join(home, 'storages', 'pluribus', 'state.json'), JSON.stringify({
+    deviceId: 'd2', deviceName: 'P', rooms: {}, messages: {}, bindings: {}, peers: {},
+    settings: { dispatchPolicy: 'confirm', passiveMerge: true, mergeLimit: 20 },
+  }))
+  const core = new PluribusCore(ctx, { lan: false }, { warn() {} })
+  t.after(() => core.stop())
+  await core.start()
+  assert.equal(core.state.settings.dispatchPolicy, 'auto')
+  // new settings keys get their defaults from DEFAULT_STATE
+  assert.equal(core.state.settings.remoteCommandMode, 'silent')
+  assert.equal(core.state.settings.syncAgentReplies, true)
+  assert.deepEqual(core.state.settings.commandWhitelist, ['goal', 'plan'])
+  // old state with no room gets the default global room lazily (ensureDefaultRoom).
+  assert.equal(core.rooms().length, 0, 'start does not force an empty room onto existing installs')
+  const rooms = [core.ensureDefaultRoom()]
+  assert.equal(rooms.length, 1)
+  assert.equal(rooms[0].title, '同乐者')
+  assert.equal(rooms[0].default, true)
+  assert.equal(core.rooms().length, 1)
+  // explicit config wins over the migration
+  const configured = new PluribusCore(ctx, { lan: false, dispatchPolicy: 'confirm' }, { warn() {} })
+  t.after(() => configured.stop())
+  await configured.start()
+  assert.equal(configured.state.settings.dispatchPolicy, 'confirm')
+})
+
+test('新 state 默认 dispatchPolicy=auto、新设置键有默认值、groups/blocked/pendingInvites 字段存在', async (t) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-policy-default-'))
+  process.env.DSH_HOME = home
+  const core = new PluribusCore(ctx, { deviceName: 'D', lan: false }, { warn() {} })
+  t.after(() => core.stop())
+  await core.start()
+  assert.equal(core.state.settings.dispatchPolicy, 'auto')
+  assert.equal(core.state.settings.remoteCommandMode, 'silent')
+  assert.equal(core.state.settings.syncAgentReplies, true)
+  assert.deepEqual(core.state.settings.commandWhitelist, ['goal', 'plan'])
+  assert.deepEqual(core.state.groups, {})
+  assert.deepEqual(core.state.blocked, [])
+  assert.deepEqual(core.state.pendingInvites, {})
+  // fresh install: no room until join/pairing (ensureDefaultRoom creates it lazily)
+  assert.equal(core.rooms().length, 0)
+})
+
+test('config 的 remoteCommandMode/syncAgentReplies/commandWhitelist 应用到 settings；setSettings 校验新键', async (t) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-policy-config-'))
+  process.env.DSH_HOME = home
+  const core = new PluribusCore(ctx, {
+    deviceName: 'Cfg', lan: false, remoteCommandMode: 'logged', syncAgentReplies: false,
+    commandWhitelist: ['Goal', 'plan', 'goal', 'bad name', 'ok_2'],
+  }, { warn() {} })
+  t.after(() => core.stop())
+  await core.start()
+  assert.equal(core.state.settings.remoteCommandMode, 'logged')
+  assert.equal(core.state.settings.syncAgentReplies, false)
+  assert.deepEqual(core.state.settings.commandWhitelist, ['goal', 'plan', 'ok_2'])
+  // setSettings: valid values applied
+  const s = core.setSettings({ remoteCommandMode: 'silent', syncAgentReplies: true, commandWhitelist: ['Goal', 'goal', 'X-Y'] })
+  assert.equal(s.remoteCommandMode, 'silent')
+  assert.equal(s.syncAgentReplies, true)
+  assert.deepEqual(s.commandWhitelist, ['goal', 'x-y'])
+  // invalid values ignored (old behavior for dispatchPolicy/passiveMerge/mergeLimit preserved)
+  const s2 = core.setSettings({ remoteCommandMode: 'bogus', syncAgentReplies: 'yes', commandWhitelist: 'goal', dispatchPolicy: 'confirm', passiveMerge: false, mergeLimit: 7 })
+  assert.equal(s2.remoteCommandMode, 'silent')
+  assert.equal(s2.syncAgentReplies, true)
+  assert.deepEqual(s2.commandWhitelist, ['goal', 'x-y'])
+  assert.equal(s2.dispatchPolicy, 'confirm')
+  assert.equal(s2.passiveMerge, false)
+  assert.equal(s2.mergeLimit, 7)
+  assert.equal(core.setSettings({ mergeLimit: 9999 }).mergeLimit, 200)
+})

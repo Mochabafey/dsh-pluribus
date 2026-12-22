@@ -516,3 +516,63 @@ test('relay 的 peer 卡片透传 lanEndpoints（LAN 自动拨号依赖）', asy
   assert.ok(peer, 'peer card present in welcome')
   assert.deepEqual(peer.lanEndpoints, [{ host: '192.168.50.174', port: 8788 }], 'lanEndpoints survive relay cardSummary')
 })
+
+
+test('relay：新增 FRAME（pair.invite / group.sync / dispatch / room.deleted 等）无白名单，原样单播到指定 deviceId', async (t) => {
+  const relay = await startRelay(t)
+  const a = await relay.connect({ deviceId: 'fr-a', name: 'A' })
+  const b = await relay.connect({ deviceId: 'fr-b', name: 'B' })
+  const c = await relay.connect({ deviceId: 'fr-c', name: 'C' })
+  await a.next(m => m.type === RELAY.welcome)
+  await b.next(m => m.type === RELAY.welcome)
+  await c.next(m => m.type === RELAY.welcome)
+
+  const invite = {
+    type: 'pair.invite', inviteId: 'inv-relay-1',
+    from: { deviceId: 'fr-a', name: 'A', platform: process.platform, lanPort: 8788, lanAddrs: ['192.168.1.10'] },
+    expiresAt: Date.now() + 5 * 60 * 1000,
+  }
+  a.send({ type: RELAY.send, to: 'fr-b', frame: invite })
+  const got = await b.next(m => m.type === RELAY.frame && m.frame?.type === 'pair.invite', { label: 'pair.invite forwarded' })
+  assert.equal(got.from, 'fr-a')
+  assert.deepEqual(got.frame, invite, 'pair.invite payload is forwarded verbatim')
+
+  // Unicast only: C must not see it.
+  await delay(80)
+  assert.equal(c.inbox.some(m => m.type === RELAY.frame && m.frame?.type === 'pair.invite'), false,
+    'pair.invite is unicast to the addressed deviceId, not broadcast')
+
+  // Every FRAME added in plan §10.1 passes through without a relay whitelist.
+  for (const frame of [
+    { type: 'pair.accept', inviteId: 'inv-relay-1', from: { deviceId: 'fr-b', name: 'B' } },
+    { type: 'pair.reject', inviteId: 'inv-relay-1', from: { deviceId: 'fr-b', name: 'B' } },
+    { type: 'pair.revoke', inviteId: 'inv-relay-1', from: { deviceId: 'fr-a', name: 'A' } },
+    { type: 'group.sync', groups: [{ id: 'g1', name: 'G', memberDeviceIds: ['fr-a'], rev: 1 }], rev: 1 },
+    { type: 'dispatch', taskId: 't1', roomId: 'r1', targets: [{ kind: 'device', id: 'fr-b', name: 'B', deviceIds: ['fr-b'] }], kind: 'text', instruction: 'hi', from: { deviceId: 'fr-a', name: 'A' }, originMessageId: 'm1', depth: 0 },
+    { type: 'room.deleted', roomId: 'r1', by: 'fr-a' },
+    { type: 'room.memberRemoved', roomId: 'r1', deviceId: 'fr-b', by: 'fr-a' },
+    { type: 'peer.blocked', deviceId: 'fr-b' },
+  ]) {
+    a.send({ type: RELAY.send, to: 'fr-b', frame })
+    const gotFrame = await b.next(m => m.type === RELAY.frame && m.frame?.type === frame.type, { label: `forward ${frame.type}` })
+    assert.deepEqual(gotFrame.frame, frame, `${frame.type} payload intact`)
+  }
+})
+
+test('relay：无 blocked 状态 —— welcome/devices 仍是全体在线 peer 快照（拉黑过滤需 core 侧完成）', async (t) => {
+  const relay = await startRelay(t)
+  const a = await relay.connect({ deviceId: 'blk-a', name: 'A' })
+  const b = await relay.connect({ deviceId: 'blk-b', name: 'B' })
+  await a.next(m => m.type === RELAY.welcome)
+  const welcomeB = await b.next(m => m.type === RELAY.welcome)
+  // Relay has no per-device block list: a freshly-connected B's welcome lists A,
+  // and a `peer.blocked` frame from A does not remove B from subsequent snapshots.
+  assert.ok(welcomeB.peers['blk-a'], 'welcome includes online peers (core must filter blocked)')
+  a.send({ type: RELAY.send, to: 'blk-b', frame: { type: 'peer.blocked', deviceId: 'blk-b' } })
+  await b.next(m => m.type === RELAY.frame && m.frame?.type === 'peer.blocked')
+  const c = await relay.connect({ deviceId: 'blk-c', name: 'C' })
+  const welcomeC = await c.next(m => m.type === RELAY.welcome)
+  assert.ok(welcomeC.peers['blk-b'], 'relay keeps no blocked state; core-b must filter welcome/devices')
+  const devices = await a.next(m => m.type === RELAY.devices && m.peers?.['blk-c'], { label: 'devices snapshot after C' })
+  assert.ok(devices.peers['blk-b'], 'devices snapshot also lists every online peer')
+})

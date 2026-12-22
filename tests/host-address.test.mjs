@@ -197,3 +197,118 @@ test('lanReady=false 时 status.lanError 带 code/message；成功启动则 lanE
   assert.equal(core.status().lanError.code, 'EADDRINUSE')
   assert.match(core.status().lanError.message, /EADDRINUSE/)
 })
+
+// ---------------------------------------------------------------------------
+// 0.3 设备名：默认 os.hostname()、迁移、校验、重名显示后缀
+// ---------------------------------------------------------------------------
+
+test('0.3 默认设备名用 os.hostname()（不是 process.env.HOSTNAME / DSH Device）', async (t) => {
+  const { PluribusCore } = await import('../src/host/core.js')
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const path2 = (await import('node:path')).default
+  const home = mkdtempSync(path2.join(os.tmpdir(), 'pluribus-name-'))
+  process.env.DSH_HOME = home
+  const ctx = { get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined } }
+  const core = new PluribusCore(ctx, { lan: false }, { warn() {} })
+  t.after(() => { core.stop(); try { rmSync(home, { recursive: true, force: true }) } catch {} })
+  await core.start()
+  assert.equal(core.deviceName, os.hostname())
+  assert.notEqual(core.deviceName, 'DSH Device')
+  assert.equal(core.deviceName.length <= 32, true)
+})
+
+test('0.3 setDeviceName：trim、空/含 @/超过 32 字符都抛错且不改名', async (t) => {
+  const { PluribusCore } = await import('../src/host/core.js')
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const path2 = (await import('node:path')).default
+  const home = mkdtempSync(path2.join(os.tmpdir(), 'pluribus-name2-'))
+  process.env.DSH_HOME = home
+  const ctx = { get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined } }
+  const core = new PluribusCore(ctx, { deviceName: '原名字', lan: false }, { warn() {} })
+  t.after(() => { core.stop(); try { rmSync(home, { recursive: true, force: true }) } catch {} })
+  await core.start()
+  assert.equal(core.setDeviceName('  新名字  ').name, '新名字')
+  assert.equal(core.deviceName, '新名字')
+  assert.equal(core.state.deviceName, '新名字')
+  assert.throws(() => core.setDeviceName('   '), /must not be empty/)
+  assert.throws(() => core.setDeviceName('a@b'), /must not contain "@"/)
+  assert.throws(() => core.setDeviceName('x'.repeat(33)), /at most 32/)
+  assert.throws(() => core.setDeviceName(null), /must not be empty/)
+  assert.equal(core.deviceName, '新名字', 'rejected names leave the current name untouched')
+  // 32 chars is the inclusive upper bound.
+  assert.equal(core.setDeviceName('y'.repeat(32)).name.length, 32)
+})
+
+test('0.3 与本机重名的对端显示名加 (2)/(3)…：peers()/listDevices()/发送者显示一致，state 原值不变', async (t) => {
+  const { PluribusCore } = await import('../src/host/core.js')
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const path2 = (await import('node:path')).default
+  const home = mkdtempSync(path2.join(os.tmpdir(), 'pluribus-name3-'))
+  process.env.DSH_HOME = home
+  const ctx = { get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined } }
+  const core = new PluribusCore(ctx, { deviceName: 'Same', lan: false }, { warn() {} })
+  t.after(() => { core.stop(); try { rmSync(home, { recursive: true, force: true }) } catch {} })
+  await core.start()
+  core.ensurePeerCard('p1', { name: 'Same' })
+  core.ensurePeerCard('p2', { name: 'Same' })
+  core.ensurePeerCard('p3', { name: 'Other' })
+  const names = Object.fromEntries(core.peers().map(p => [p.deviceId, p]))
+  assert.equal(names.p1.name, 'Same (2)')
+  assert.equal(names.p1.displayName, 'Same (2)')
+  assert.equal(names.p1.rawName, 'Same')
+  assert.equal(names.p2.name, 'Same (3)')
+  assert.equal(names.p3.name, 'Other', 'non-colliding names unchanged')
+  assert.equal('rawName' in names.p3, false)
+  // state keeps the raw peer names (not rewritten).
+  assert.equal(core.state.peers.p1.name, 'Same')
+  assert.equal(core.state.peers.p2.name, 'Same')
+  // stable across repeated calls / listDevices / restart-from-state.
+  assert.deepEqual(core.peers().map(p => p.name), ['Same (2)', 'Same (3)', 'Other'])
+  assert.deepEqual(core.peers().map(p => p.name), ['Same (2)', 'Same (3)', 'Other'])
+  const dev = Object.fromEntries(core.listDevices().map(d => [d.deviceId, d]))
+  assert.equal(dev.p1.name, 'Same (2)')
+  assert.equal(dev.p2.name, 'Same (3)')
+  assert.equal(dev[core.deviceId].name, 'Same', 'self keeps its name')
+  // sender display name in room messages uses the same suffixed name.
+  const room = core.createRoom({ title: 'Dup', members: ['p1', 'p2'] })
+  const msg = core.addRoomMessage(room.id, {
+    text: 'hi', sender: { deviceId: 'p1', name: 'Same', kind: 'human' }, mentions: [],
+  }, { fanout: false })
+  assert.equal(msg.sender.name, 'Same (2)')
+  // @Same resolves to self only; @Same (2) resolves to p1.
+  const parsed = core.sendMessage({ roomId: room.id, text: '@Same (2) 看一下', senderKind: 'human' }).mentions
+  assert.deepEqual(parsed.map(m => m.deviceId), ['p1'])
+  // After renaming self, the old collision disappears.
+  core.setDeviceName('Unique-Self')
+  assert.equal(core.peers().find(p => p.deviceId === 'p1').name, 'Same')
+})
+
+test('0.4 onlineOf：lastSeen ≤30s 才在线；peers()/listDevices() 的 online 由它计算', async (t) => {
+  const { PluribusCore } = await import('../src/host/core.js')
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const path2 = (await import('node:path')).default
+  const home = mkdtempSync(path2.join(os.tmpdir(), 'pluribus-online-'))
+  process.env.DSH_HOME = home
+  const ctx = { get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined } }
+  const core = new PluribusCore(ctx, { deviceName: 'On', lan: false }, { warn() {} })
+  t.after(() => { core.stop(); try { rmSync(home, { recursive: true, force: true }) } catch {} })
+  await core.start()
+  core.ensurePeerCard('p1', { name: 'Alpha' })
+  core.ensurePeerCard('p2', { name: 'Beta' })
+  core.state.peers.p1.lastSeen = Date.now() - 29_000
+  core.state.peers.p2.lastSeen = Date.now() - 31_000
+  assert.equal(core.onlineOf(core.state.peers.p1), true)
+  assert.equal(core.onlineOf(core.state.peers.p2), false)
+  assert.equal(core.onlineOf({}), false)
+  assert.equal(core.onlineOf(null), false)
+  const peers = Object.fromEntries(core.peers().map(p => [p.deviceId, p]))
+  assert.equal(peers.p1.online, true)
+  assert.equal(peers.p2.online, false)
+  const dev = Object.fromEntries(core.listDevices().map(d => [d.deviceId, d]))
+  assert.equal(dev.p1.online, true)
+  assert.equal(dev.p2.online, false)
+  assert.equal(dev[core.deviceId].online, true, 'self is online')
+  // receiving a frame from the peer refreshes lastSeen → online again
+  await core.onPeerFrame('p2', { type: 'card', card: { name: 'Beta' } })
+  assert.equal(core.peers().find(p => p.deviceId === 'p2').online, true)
+})

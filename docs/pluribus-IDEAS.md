@@ -10,6 +10,18 @@
 - [x] 文档：三份文档改名为 `pluribus-PLAN.md` / `pluribus-PROGRESS.md` / `pluribus-IDEAS.md` 并同步互相引用；PLAN 新增 BK 节；PROGRESS 顶部新增改名状态。
 - [x] **会话头部「加入协作」按钮无样式** ✅ v0.2.1：根因 `JoinButton` 组件未渲染 `<style>`（CSS 只由 Pluribus 标签页与全局面板渲染）。修复：JoinButton 自注入样式；trigger 用原生 header 动作样式（24px 胶囊、`0.5px var(--dsw-alias-border-l2)`、`--dsw-alias-bg-layer-1`、12px、SVG 箭头）；菜单用原生 Menu token（`--dsw-menu-surface-fill`、`--dsw-menu-backdrop-filter`、`--dsw-elevation-prominent`、`--dsw-radius-lg`、34px 行高）；真机 AX 复核 trigger 25px、菜单 220×279、行高 35px、Esc 可关；测试 167/167。
 
+## 已完成（v0.3.0 返工，2026-12-23）
+
+- [x] v3 返工：原生会话承载（删除 conversation.view / header capsule，新增 @ 按钮/成员浮层/来源头/placeholder/dock/配对弹窗）；`@` 派发（文本任务 + 白名单 `/指令` 静默执行）；原生 `user/message` 上行 + 对端下行 + `turn/end` 回复同步；UDP 自动发现 + 邀请配对 + 等待配对弹窗；管理页重写（配对/设备/分组/房间/任务/设置，二次确认）；分组 sync LWW；`room.delete`/`room.kick`/`peer.remove`/blocked；工具 18 个；RPC 新增；`/pluribus` 命令；DSH Go 单入口 + 四区面板 + on(id)；设备名 hostname/重名后缀/`dispatchPolicy: confirm`→`auto` 迁移。
+- [x] 全量 **294/294**（基线 168）。
+
+## 待验证 / 待办（v0.3.0 之后）
+
+- [ ] 双端实机验收：对端 Linux 192.168.5.62:8788 当前离线。需：同网段 → 管理页发现对方 → 邀请配对 → 对方弹窗填码 → 成功自动消失进默认「同乐者」房 → 原生输入 → 对端收到 → `@` 派发 → 结果回显；再验改名、踢出、删房间、分组、错误配对码重试。
+- [ ] DSH Go 真实 bridge 验证：`on('pluribus-open')`、v2 form 提交字段（event.value.values / data.form.*）、扫码（当前无 camera/scan capability，走地址+码降级）。无 bridge/adb/源码 → 仅单测与上游 check.mjs 通过。
+- [ ] 客户端 UI 人工目检（`@` 浮层在真实 composer 内的定位/portal、来源头时间、pair 弹窗样式）；需要刷新 Web GUI。
+- [ ] UDP 广播在本机 EHOSTUNREACH（255.255.255.255 广播失败）→ 实际局域网环境确认发现可用；不可用则依赖手动 IP+配对码。
+
 ## 缺陷（待修）
 
 - [x] 全局面板的「已读」只在页面内存（刷新后重置）；Host 没有 `room.markRead` RPC → 需要 `room.read` 持久化游标（per device per room）。✅ v0.7.1 `room.read` + `state.reads`

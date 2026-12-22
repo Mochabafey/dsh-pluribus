@@ -1,7 +1,13 @@
 /**
- * pluribus Client half:
- *  - conversation.view "pluribus": room timeline, @ mentions, task cards, room management
- *  - conversation.session.header.utilities: "加入协作" button (popover: bind to an existing room / new room / unbind)
+ * pluribus Client half — the @ dispatch layer inside the native DSH conversation:
+ *  - conversation.input.left      id "pluribus-at"        @ button (opens the member overlay)
+ *  - conversation.input.overlay   id "pluribus-members"   independent member picker (全体成员 / 分组 / 设备)
+ *  - conversation.chat.user.before chain                   source header above pluribus rows
+ *  - conversation.input.placeholder chain                  "@ 派发 · 指令写在 @ 之后" (+ bound room)
+ *  - conversation.composer.dock   id "pluribus-tasks"      pending tasks + undelivered hints
+ *  - shell.overlay                id "pluribus.pair-request" global pairing request dialog
+ *  - main "pluribus" + sidebar.panellist "pluribus"        the ONLY management page
+ * The old conversation tab and header capsule are gone (v3 1.8).
  * RPC goes through ctx.connection.rpc.call('/api', 'pluribus', {method,payload}, signal).
  */
 window.__ModuleLoader__.load({
@@ -14,22 +20,148 @@ window.__ModuleLoader__.load({
     const NS = 'pluribus'
     const zh = {
       'view.pluribus': '同乐者',
-      'header.join': '加入协作',
-      'header.joined': '已加入协作',
-      'empty.title': '还没有加入同乐者协作',
-      'empty.hint': '点击下方按钮，把当前会话加入一个房间，与其他设备的 Agent 一起协作。',
-      'empty.create': '创建协作房间',
-      'empty.pickRoom': '选择已有房间',
-      'room.switch': '切换房间',
+      'error': '出错了',
+      'loading': '加载中…',
+      'transport.lan': '局域网直连',
+      'transport.relay': '经中继',
+      'transport.self': '本机',
+      'transport.offline': '离线',
+      'transport.unknown': '连接中',
+      'transport.title': '传输路径',
+      'task.pending': '等待本机确认',
+      'task.confirm': '允许',
+      'task.deny': '拒绝',
+      'task.cancel': '取消',
+      'task.unnamed': '任务',
+      'task.status.queued': '排队中',
+      'task.status.sent': '已发送',
+      'task.status.awaiting-confirm': '等待确认',
+      'task.status.running': '执行中',
+      'task.status.done': '已完成',
+      'task.status.failed': '失败',
+      'task.status.cancelled': '已取消',
+      'task.status.rejected': '已拒绝',
+      'task.waiting': '等待上线',
+      'task.from': '来自 {name}',
+      'task.forMe': '发往本机',
+      'task.active': '进行中',
+      'task.recent': '最近完成',
+      'task.none': '还没有同乐者任务',
+      'settings.title': '设备设置',
+      'settings.name': '设备名称',
+      'settings.namePlaceholder': '其他设备看到的名字',
+      'settings.save': '保存',
+      'settings.saved': '已保存',
+      'settings.relay': '中继状态',
+      'settings.relayReady': '已连接',
+      'settings.relayDown': '未连接',
+      'settings.policy': '远程指令策略',
+      'settings.policy.confirm': '需确认',
+      'settings.policy.auto': '自动执行',
+      'settings.policy.off': '拒绝',
+      'settings.policy.hint': '其他设备 @ 本机时如何处理：需确认=每次由你批准；自动=直接执行；拒绝=不接受远程指令。',
+      'settings.mode': '指令执行方式',
+      'settings.mode.silent': '静默执行',
+      'settings.mode.logged': '记录执行',
+      'settings.mode.hint': '白名单内的 /指令 在目标设备上的执行方式：静默=不留命令行，只追加审计提示；记录=走原生命令流程。',
+      'settings.syncReplies': '同步本机 Agent 回复到房间',
+      'settings.syncReplies.hint': '开启后，本机最终回复会写回房间，其他设备的会话里能看到。',
+      'settings.passive': '把群聊消息并入本会话',
+      'settings.passive.hint': '开启后，其他设备在房间里的消息会作为上下文写进本会话（不唤醒 Agent）。',
+      'settings.limit': '上下文条数上限',
+      'settings.limit.hint': '每次交给模型参考的最近房间消息条数（1–200）。',
+      'settings.limit.save': '保存上限',
+      'settings.whitelist': '指令白名单',
+      'settings.whitelist.hint': '允许远程静默执行的 /指令 名称，逗号分隔（默认 goal, plan）。',
+      'settings.whitelist.save': '保存白名单',
+      'lan.title': '本机局域网地址',
+      'lan.status': '局域网监听',
+      'lan.ready': '已就绪',
+      'lan.error': 'LAN 监听失败',
+      'lan.notReady': '未就绪',
+      'lan.none': '没有可用的局域网地址',
+      'lan.hint': '把「地址:端口」告诉同一局域网的对方设备，可直接配对连接（需在防火墙放行该端口）。',
+      'lan.pair.title': '局域网配对',
+      'lan.pair.addr': '对方地址（ip:端口）',
+      'lan.pair.connect': '连接',
+      'lan.pair.hint': '或在「同乐者」管理页输入对方地址 + 对方配对码。',
+      'lan.pair.bad': '请输入 ip:端口',
+      'lan.pair.failed': '配对失败：配对码不对或地址不可达',
+      'lan.pair.ok': '配对成功',
+      'lan.pair.expires': '配对码 {minutes} 分钟内有效',
+      'at.button': '@ 派发',
+      'at.title': '派发给谁？',
+      'at.hint': '选中后插入 @名字；指令写在 @ 之后',
+      'at.search': '搜索成员、分组…',
+      'at.all': '全体成员',
+      'at.all.sub': '含本机 · 每台设备各执行一次',
+      'at.groups': '分组',
+      'at.devices': '设备',
+      'at.group.builtin': '内置',
+      'at.group.members': '{count} 台设备',
+      'at.manage': '管理分组…',
+      'at.manage.hint': '请在侧栏打开「同乐者」管理页管理分组',
+      'at.empty': '没有匹配的成员',
+      'at.manual': '无法插入，请手动输入 @{name} ',
+      'placeholder.hint': '@ 派发 · 指令写在 @ 之后',
+      'placeholder.room': '已加入房间「{room}」',
+      'source.unknown': '未知来源',
+      'source.type.room': '房间消息',
+      'source.type.task': '任务',
+      'source.type.notice': '提示',
+      'dock.title': '同乐者任务',
+      'pair.discovered': '发现附近设备',
+      'pair.discovered.empty': '还没有发现局域网内的同乐者设备（每 5 秒广播一次）',
+      'pair.lastSeen': '最后发现 {time}',
+      'pair.invite': '邀请配对',
+      'pair.invite.sent': '已向 {name} 发送配对邀请，等待对方确认',
+      'pair.myCode': '我的配对码',
+      'pair.myCode.generate': '生成配对码',
+      'pair.myCode.hint': '生成后把配对码发给对方（一次性，重新生成会替换旧的）',
+      'pair.manual': '用地址配对',
+      'pair.manual.code': '对方配对码',
+      'pair.pending': '待处理的配对邀请',
+      'pair.pending.empty': '没有待处理的配对邀请',
+      'pair.pending.code': '对方配对码',
+      'pair.pending.accept': '接受',
+      'pair.pending.reject': '拒绝',
+      'pair.pending.expires': '{time} 前有效',
+      'pair.pending.codeRequired': '请输入对方的配对码',
+      'pair.pending.failed': '配对失败，可重试',
+      'pair.request.title': '同乐者配对请求',
+      'pair.request.from': '来自 {name}',
+      'pair.request.localCode': '我的配对码（发给对方）',
+      'pair.request.localCode.hint': '让对方在它的弹窗里填这个码；同时把对方的配对码填在下面',
+      'pair.request.newCode': '重新生成',
+      'pair.request.otherCode': '对方配对码',
+      'pair.request.otherCode.placeholder': '6 位配对码',
+      'pair.request.codeRequired': '请输入对方的配对码',
+      'pair.request.accept': '确认配对',
+      'pair.request.reject': '拒绝',
+      'pair.request.failed': '配对失败，可重试',
+      'pair.request.expires': '{time} 前有效',
+      'pair.request.more': '还有 {count} 个配对请求',
+      'confirm.again': '再点一次确认',
+      'confirm.cancel': '取消',
+      'global.refresh': '刷新',
+      'global.autoRefresh': '每 2 秒自动刷新',
+      'global.deviceId': '设备 ID',
+      'global.devices': '设备',
+      'global.noPeers': '还没有其他设备，先配对一台',
+      'global.rooms': '房间',
+      'global.noRooms': '还没有房间，可在下面新建',
+      'global.members': '{count} 名成员',
+      'global.open': '打开会话',
+      'global.markRead': '标为已读',
+      'global.unbound': '未绑定本机会话',
+      'global.tasks': '任务',
+      'global.noTasks': '还没有同乐者任务',
+      'global.from': '来自 {name}',
+      'global.active': '进行中',
+      'global.recent': '最近完成',
       'room.members': '成员',
-      'room.online': '在线',
-      'room.offline': '离线',
-      'room.bound': '当前会话已绑定',
-      'room.unbound': '当前会话未绑定房间',
+      'room.unread': '{count} 条新消息',
       'room.manage.new': '新建房间',
-      'room.manage.rename': '改名',
-      'room.manage.invite': '邀请设备',
-      'room.unbind': '解绑',
       'room.new.title': '房间标题',
       'room.new.titlePlaceholder': '例如：发布 0.6 版本',
       'room.new.goal': '目标（可选）',
@@ -41,108 +173,183 @@ window.__ModuleLoader__.load({
       'room.invite.submit': '邀请',
       'room.invite.empty': '没有可邀请的设备（先与另一台设备配对）',
       'room.cancel': '取消',
-      'room.unread': '{count} 条新消息',
-      'menu.rooms': '选择房间',
-      'menu.noRooms': '还没有房间，先新建一个',
-      'menu.newRoom': '新建房间',
-      'menu.unbind': '解绑当前会话',
-      'lan.title': '本机局域网地址',
-      'lan.status': '局域网监听',
-      'lan.ready': '已就绪',
-      'lan.error': 'LAN 监听失败',
-      'lan.notReady': '未就绪',
-      'lan.none': '没有可用的局域网地址',
-      'lan.hint': '把「地址:端口」告诉同一局域网的对方设备，可直接配对连接（需在防火墙放行该端口）。',
-      'lan.pair.title': '局域网配对',
-      'lan.pair.code': '配对码',
-      'lan.pair.new': '生成配对码',
-      'lan.pair.codeReady': '把配对码发给对方（一次性，新生成会替换旧的）',
-      'lan.pair.addr': '对方地址（ip:端口）',
-      'lan.pair.connect': '连接',
-      'lan.pair.hint': '或让对方在「对方地址」填写你的地址+配对码。',
-      'lan.pair.bad': '请输入 ip:端口',
-      'lan.pair.expires': '配对码 {minutes} 分钟内有效',
-      'input.placeholder': '输入消息，@设备名 呼叫其他设备的 Agent',
-      'input.send': '发送',
-      'task.pending': '等待本机确认',
-      'task.confirm': '允许',
-      'task.deny': '拒绝',
-      'task.cancel': '取消',
-      'task.status.queued': '排队中',
-      'task.status.awaiting-confirm': '等待确认',
-      'task.status.running': '执行中',
-      'task.status.done': '已完成',
-      'task.status.failed': '失败',
-      'task.status.cancelled': '已取消',
-      'task.status.rejected': '已拒绝',
-      'settings.title': '设备设置',
-      'settings.name': '设备名称',
-      'settings.save': '保存',
-      'settings.relay': '中继状态',
-      'settings.relayReady': '已连接',
-      'settings.relayDown': '未连接',
-      'settings.policy': '远程指令策略',
-      'settings.policy.confirm': '需确认',
-      'settings.policy.auto': '自动执行',
-      'settings.policy.off': '拒绝',
-      'settings.policy.hint': '其他设备 @ 本机时如何处理：需确认=每次由你批准；自动=直接执行；拒绝=不接受远程指令。',
-      'settings.passive': '把群聊消息并入本会话',
-      'settings.passive.hint': '开启后，其他设备在房间里的消息会作为上下文写进本会话（不唤醒 Agent）。',
-      'settings.limit': '上下文条数上限',
-      'settings.limit.hint': '每次交给模型参考的最近房间消息条数（1–200）。',
-      'status.peers': '在线设备',
-      'message.empty': '还没有消息',
-      'message.snapshot': '会话快照',
-      'message.agent': 'Agent',
-      'message.self': '本机',
-      'task.unnamed': '任务',
-      'error': '出错了',
-      'loading': '加载中…',
-      'transport.lan': '局域网直连',
-      'transport.relay': '经中继',
-      'transport.self': '本机',
-      'transport.offline': '离线',
-      'transport.unknown': '连接中',
-      'transport.title': '传输路径',
-      'global.subtitle': '不打开会话也能查看设备、房间与任务总览',
-      'global.refresh': '刷新',
-      'global.device': '本机与设备',
-      'global.deviceId': '设备 ID',
-      'global.devices': '设备',
-      'global.noPeers': '还没有其他设备上线',
-      'global.rooms': '房间',
-      'global.noRooms': '还没有房间。可在任意会话的「同乐者」标签页或「加入协作」创建。',
-      'global.members': '{count} 名成员',
-      'global.lastSeq': '最新序号 {seq}',
-      'global.open': '打开会话',
-      'global.markRead': '标为已读',
-      'global.unbound': '未绑定本机会话',
-      'global.tasks': '任务',
-      'global.noTasks': '还没有同乐者任务',
-      'global.forMe': '发往本机',
-      'global.from': '来自 {name}',
-      'global.autoRefresh': '每 2 秒自动刷新',
-      'global.recent': '最近完成',
-      'global.active': '进行中',
+      'room.delete': '删除房间',
+      'room.delete.confirm': '再点一次：删除房间',
+      'room.kick': '移除成员',
+      'room.kick.confirm': '再点一次：移除成员',
+      'room.owner': '房主',
+      'devices.remove': '解除配对',
+      'devices.remove.confirm': '再点一次：解除配对',
+      'devices.blocked': '已解除配对 {count} 台（拉黑）',
+      'devices.offline': '离线',
+      'group.title': '分组',
+      'group.builtin': '内置',
+      'group.builtin.local': '本地',
+      'group.builtin.hint': '内置「本地」= 只派给本机，只读；@本地 可选中。',
+      'group.new': '新建分组',
+      'group.name': '分组名',
+      'group.namePlaceholder': '例如：前端组',
+      'group.members': '成员设备',
+      'group.create': '新建分组',
+      'group.save': '保存分组',
+      'group.delete': '删除分组',
+      'group.delete.confirm': '再点一次：删除分组',
+      'group.empty': '还没有共享分组',
+      'admin.subtitle': '@ 派发 · 原生会话承载 · 自动发现配对',
+      'admin.section.local': '本机',
+      'admin.section.pair': '配对',
+      'admin.section.devices': '设备',
+      'admin.section.groups': '分组',
+      'admin.section.rooms': '房间',
+      'admin.section.tasks': '任务',
+      'admin.saveName': '保存名称',
+      'admin.saved': '已保存',
+      'admin.nameInvalid': '名称不能为空、不能包含 @，最多 32 个字符',
     }
     const en = {
       'view.pluribus': 'Pluribus',
-      'header.join': 'Join collaboration',
-      'header.joined': 'Joined',
-      'empty.title': 'Not in a collaboration room yet',
-      'empty.hint': 'Join the current session to a room to collaborate with agents on other devices.',
-      'empty.create': 'Create room',
-      'empty.pickRoom': 'Pick an existing room',
-      'room.switch': 'Switch room',
+      'error': 'Error',
+      'loading': 'Loading…',
+      'transport.lan': 'LAN direct',
+      'transport.relay': 'Via relay',
+      'transport.self': 'This device',
+      'transport.offline': 'Offline',
+      'transport.unknown': 'Connecting',
+      'transport.title': 'Transport',
+      'task.pending': 'Waiting for local confirmation',
+      'task.confirm': 'Allow',
+      'task.deny': 'Deny',
+      'task.cancel': 'Cancel',
+      'task.unnamed': 'Task',
+      'task.status.queued': 'Queued',
+      'task.status.sent': 'Sent',
+      'task.status.awaiting-confirm': 'Awaiting confirmation',
+      'task.status.running': 'Running',
+      'task.status.done': 'Done',
+      'task.status.failed': 'Failed',
+      'task.status.cancelled': 'Cancelled',
+      'task.status.rejected': 'Rejected',
+      'task.waiting': 'Waiting for peer to come online',
+      'task.from': 'from {name}',
+      'task.forMe': 'For this device',
+      'task.active': 'In progress',
+      'task.recent': 'Recently finished',
+      'task.none': 'No Pluribus tasks yet',
+      'settings.title': 'Device settings',
+      'settings.name': 'Device name',
+      'settings.namePlaceholder': 'The name other devices see',
+      'settings.save': 'Save',
+      'settings.saved': 'Saved',
+      'settings.relay': 'Relay',
+      'settings.relayReady': 'connected',
+      'settings.relayDown': 'disconnected',
+      'settings.policy': 'Remote instruction policy',
+      'settings.policy.confirm': 'Ask me',
+      'settings.policy.auto': 'Auto run',
+      'settings.policy.off': 'Reject',
+      'settings.policy.hint': 'What happens when another device @mentions this one: Ask me = you approve each task; Auto run = execute directly; Reject = refuse remote instructions.',
+      'settings.mode': 'Command execution mode',
+      'settings.mode.silent': 'Silent',
+      'settings.mode.logged': 'Logged',
+      'settings.mode.hint': 'How whitelisted /commands run on the target device: Silent = no command line, only an audit notice; Logged = the native command flow.',
+      'settings.syncReplies': 'Sync this agent\'s replies into the room',
+      'settings.syncReplies.hint': 'When on, this device\'s final reply is posted to the room so other devices see it in their sessions.',
+      'settings.passive': 'Merge room chat into this session',
+      'settings.passive.hint': 'When on, other devices\' room messages are written into this session as context (without waking the agent).',
+      'settings.limit': 'Context message limit',
+      'settings.limit.hint': 'How many recent room messages are handed to the model as context (1–200).',
+      'settings.limit.save': 'Save limit',
+      'settings.whitelist': 'Command whitelist',
+      'settings.whitelist.hint': 'Names of /commands allowed to run remotely and silently, comma separated (default goal, plan).',
+      'settings.whitelist.save': 'Save whitelist',
+      'lan.title': 'This device on the LAN',
+      'lan.status': 'LAN listener',
+      'lan.ready': 'listening',
+      'lan.error': 'LAN listener error',
+      'lan.notReady': 'not ready',
+      'lan.none': 'No LAN address available',
+      'lan.hint': 'Share address:port with a device on the same LAN to pair directly (allow the port in the firewall).',
+      'lan.pair.title': 'LAN pairing',
+      'lan.pair.addr': 'Other device (ip:port)',
+      'lan.pair.connect': 'Connect',
+      'lan.pair.hint': 'Or enter the other address + their pairing code on the Pluribus management page.',
+      'lan.pair.bad': 'Enter ip:port',
+      'lan.pair.failed': 'Pairing failed: wrong code or unreachable address',
+      'lan.pair.ok': 'Paired',
+      'lan.pair.expires': 'Pairing code valid for {minutes} min',
+      'at.button': '@ dispatch',
+      'at.title': 'Dispatch to whom?',
+      'at.hint': 'Pick one to insert @name; commands go after the @',
+      'at.search': 'Search members, groups…',
+      'at.all': 'Everyone',
+      'at.all.sub': 'Includes this device · each device runs once',
+      'at.groups': 'Groups',
+      'at.devices': 'Devices',
+      'at.group.builtin': 'built-in',
+      'at.group.members': '{count} devices',
+      'at.manage': 'Manage groups…',
+      'at.manage.hint': 'Open the Pluribus management page from the sidebar to manage groups',
+      'at.empty': 'No matching members',
+      'at.manual': 'Could not insert; type @{name} manually',
+      'placeholder.hint': '@ dispatch · commands go after the @',
+      'placeholder.room': 'In room "{room}"',
+      'source.unknown': 'Unknown source',
+      'source.type.room': 'Room message',
+      'source.type.task': 'Task',
+      'source.type.notice': 'Notice',
+      'dock.title': 'Pluribus tasks',
+      'pair.discovered': 'Nearby devices',
+      'pair.discovered.empty': 'No Pluribus devices discovered on the LAN yet (broadcast every 5 s)',
+      'pair.lastSeen': 'last seen {time}',
+      'pair.invite': 'Invite to pair',
+      'pair.invite.sent': 'Pairing invite sent to {name}; waiting for them to accept',
+      'pair.myCode': 'My pairing code',
+      'pair.myCode.generate': 'Generate code',
+      'pair.myCode.hint': 'Give this code to the other device (one-time; generating again replaces it)',
+      'pair.manual': 'Pair by address',
+      'pair.manual.code': 'Their pairing code',
+      'pair.pending': 'Pending pairing invites',
+      'pair.pending.empty': 'No pending pairing invites',
+      'pair.pending.code': 'Their pairing code',
+      'pair.pending.accept': 'Accept',
+      'pair.pending.reject': 'Reject',
+      'pair.pending.expires': 'valid until {time}',
+      'pair.pending.codeRequired': 'Enter their pairing code',
+      'pair.pending.failed': 'Pairing failed; you can retry',
+      'pair.request.title': 'Pluribus pairing request',
+      'pair.request.from': 'from {name}',
+      'pair.request.localCode': 'My pairing code (send to them)',
+      'pair.request.localCode.hint': 'They enter this code in their dialog; you enter their code below',
+      'pair.request.newCode': 'New code',
+      'pair.request.otherCode': 'Their pairing code',
+      'pair.request.otherCode.placeholder': '6-digit pairing code',
+      'pair.request.codeRequired': 'Enter their pairing code',
+      'pair.request.accept': 'Pair',
+      'pair.request.reject': 'Reject',
+      'pair.request.failed': 'Pairing failed; you can retry',
+      'pair.request.expires': 'valid until {time}',
+      'pair.request.more': '{count} more pairing requests',
+      'confirm.again': 'Click again to confirm',
+      'confirm.cancel': 'Cancel',
+      'global.refresh': 'Refresh',
+      'global.autoRefresh': 'Refreshes every 2s',
+      'global.deviceId': 'Device ID',
+      'global.devices': 'Devices',
+      'global.noPeers': 'No other devices yet — pair one first',
+      'global.rooms': 'Rooms',
+      'global.noRooms': 'No rooms yet — create one below',
+      'global.members': '{count} members',
+      'global.open': 'Open session',
+      'global.markRead': 'Mark read',
+      'global.unbound': 'Not bound to a local session',
+      'global.tasks': 'Tasks',
+      'global.noTasks': 'No Pluribus tasks yet',
+      'global.from': 'from {name}',
+      'global.active': 'In progress',
+      'global.recent': 'Recently finished',
       'room.members': 'Members',
-      'room.online': 'online',
-      'room.offline': 'offline',
-      'room.bound': 'Bound to current session',
-      'room.unbound': 'Current session is not bound',
+      'room.unread': '{count} new',
       'room.manage.new': 'New room',
-      'room.manage.rename': 'Rename',
-      'room.manage.invite': 'Invite devices',
-      'room.unbind': 'Unbind',
       'room.new.title': 'Room title',
       'room.new.titlePlaceholder': 'e.g. Ship 0.6',
       'room.new.goal': 'Goal (optional)',
@@ -154,89 +361,38 @@ window.__ModuleLoader__.load({
       'room.invite.submit': 'Invite',
       'room.invite.empty': 'No devices to invite yet (pair another device first)',
       'room.cancel': 'Cancel',
-      'room.unread': '{count} new',
-      'menu.rooms': 'Choose a room',
-      'menu.noRooms': 'No rooms yet — create one first',
-      'menu.newRoom': 'New room',
-      'menu.unbind': 'Unbind this session',
-      'lan.title': 'This device on the LAN',
-      'lan.status': 'LAN listener',
-      'lan.ready': 'listening',
-      'lan.error': 'LAN listener error',
-      'lan.notReady': 'not ready',
-      'lan.none': 'No LAN address available',
-      'lan.hint': 'Share address:port with a device on the same LAN to pair directly (allow the port in the firewall).',
-      'lan.pair.title': 'LAN pairing',
-      'lan.pair.code': 'Pairing code',
-      'lan.pair.new': 'New code',
-      'lan.pair.codeReady': 'Send this code to the other device (one-time; generating again replaces it)',
-      'lan.pair.addr': 'Other device (ip:port)',
-      'lan.pair.connect': 'Connect',
-      'lan.pair.hint': 'Or send them your address and the code so they can add you.',
-      'lan.pair.bad': 'Enter ip:port',
-      'lan.pair.expires': 'Pairing code valid for {minutes} min',
-      'input.placeholder': 'Type a message; @device mentions another device\'s agent',
-      'input.send': 'Send',
-      'task.pending': 'Waiting for local confirmation',
-      'task.confirm': 'Allow',
-      'task.deny': 'Deny',
-      'task.cancel': 'Cancel',
-      'task.status.queued': 'Queued',
-      'task.status.awaiting-confirm': 'Awaiting confirmation',
-      'task.status.running': 'Running',
-      'task.status.done': 'Done',
-      'task.status.failed': 'Failed',
-      'task.status.cancelled': 'Cancelled',
-      'task.status.rejected': 'Rejected',
-      'settings.title': 'Device settings',
-      'settings.name': 'Device name',
-      'settings.save': 'Save',
-      'settings.relay': 'Relay',
-      'settings.relayReady': 'connected',
-      'settings.relayDown': 'disconnected',
-      'settings.policy': 'Remote instruction policy',
-      'settings.policy.confirm': 'Ask me',
-      'settings.policy.auto': 'Auto run',
-      'settings.policy.off': 'Reject',
-      'settings.policy.hint': 'What happens when another device @mentions this one: Ask me = you approve each task; Auto run = execute directly; Reject = refuse remote instructions.',
-      'settings.passive': 'Merge room chat into this session',
-      'settings.passive.hint': 'When on, other devices\' room messages are written into this session as context (without waking the agent).',
-      'settings.limit': 'Context message limit',
-      'settings.limit.hint': 'How many recent room messages are handed to the model as context (1–200).',
-      'status.peers': 'Online devices',
-      'message.empty': 'No messages yet',
-      'message.snapshot': 'Session snapshot',
-      'message.agent': 'Agent',
-      'message.self': 'This device',
-      'task.unnamed': 'Task',
-      'error': 'Error',
-      'loading': 'Loading…',
-      'transport.lan': 'LAN direct',
-      'transport.relay': 'Via relay',
-      'transport.self': 'This device',
-      'transport.offline': 'Offline',
-      'transport.unknown': 'Connecting',
-      'transport.title': 'Transport',
-      'global.subtitle': 'Devices, rooms and tasks at a glance without opening a conversation',
-      'global.refresh': 'Refresh',
-      'global.device': 'This device & network',
-      'global.deviceId': 'Device ID',
-      'global.devices': 'Devices',
-      'global.noPeers': 'No other devices online yet',
-      'global.rooms': 'Rooms',
-      'global.noRooms': 'No rooms yet. Create one from the Pluribus tab or the Join collaboration button in any conversation.',
-      'global.members': '{count} members',
-      'global.lastSeq': 'last seq {seq}',
-      'global.open': 'Open session',
-      'global.markRead': 'Mark read',
-      'global.unbound': 'Not bound to a local session',
-      'global.tasks': 'Tasks',
-      'global.noTasks': 'No Pluribus tasks yet',
-      'global.forMe': 'For this device',
-      'global.from': 'from {name}',
-      'global.autoRefresh': 'Refreshes every 2s',
-      'global.recent': 'Recently finished',
-      'global.active': 'In progress',
+      'room.delete': 'Delete room',
+      'room.delete.confirm': 'Click again: delete room',
+      'room.kick': 'Remove member',
+      'room.kick.confirm': 'Click again: remove member',
+      'room.owner': 'owner',
+      'devices.remove': 'Unpair',
+      'devices.remove.confirm': 'Click again: unpair',
+      'devices.blocked': '{count} unpair(s) blocked',
+      'devices.offline': 'offline',
+      'group.title': 'Groups',
+      'group.builtin': 'built-in',
+      'group.builtin.local': 'Local',
+      'group.builtin.hint': 'Built-in "本地" (Local) dispatches to this device only; read-only; @本地 selects it.',
+      'group.new': 'New group',
+      'group.name': 'Group name',
+      'group.namePlaceholder': 'e.g. Frontend',
+      'group.members': 'Member devices',
+      'group.create': 'Create group',
+      'group.save': 'Save group',
+      'group.delete': 'Delete group',
+      'group.delete.confirm': 'Click again: delete group',
+      'group.empty': 'No shared groups yet',
+      'admin.subtitle': '@ dispatch · native conversation · auto-discovery pairing',
+      'admin.section.local': 'This device',
+      'admin.section.pair': 'Pairing',
+      'admin.section.devices': 'Devices',
+      'admin.section.groups': 'Groups',
+      'admin.section.rooms': 'Rooms',
+      'admin.section.tasks': 'Tasks',
+      'admin.saveName': 'Save name',
+      'admin.saved': 'Saved',
+      'admin.nameInvalid': 'Name must be non-empty, contain no @ and be at most 32 characters',
     }
 
     const css = `
@@ -250,6 +406,7 @@ window.__ModuleLoader__.load({
 .pluribus-btn.primary { background:var(--dsw-alias-button-primary-fill); box-shadow:none; color:var(--dsw-alias-label-primary-foreground); }
 .pluribus-btn.primary:hover:not(:disabled) { background:var(--dsw-alias-button-primary-hover); }
 .pluribus-btn.sm { height:28px; padding:0 10px; font-size:12px; line-height:18px; border-radius:var(--dsw-radius-sm); }
+.pluribus-btn.danger { color:var(--dsw-alias-state-error-primary); box-shadow:inset 0 0 0 0.5px var(--dsw-alias-state-error-primary); }
 .pluribus-select { height:32px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); border:0.5px solid var(--dsw-alias-border-l4); border-radius:var(--dsw-radius-md); padding:0 8px; font-size:12px; max-width:240px; }
 .pluribus-select:focus-visible, .pluribus-textarea:focus-visible, .pluribus-input:focus-visible, .pluribus-btn:focus-visible, .pluribus-global-link:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
 .pluribus-body { flex:1; min-height:0; display:flex; }
@@ -293,16 +450,6 @@ window.__ModuleLoader__.load({
 .pluribus-switch-knob { width:16px; height:16px; border-radius:50%; background:var(--dsw-alias-switch-thumb); transition:transform 120ms ease; display:block; }
 .pluribus-switch.on .pluribus-switch-knob { background:var(--dsw-alias-label-primary-foreground); transform:translateX(16px); }
 .pluribus-switch:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px; }
-.pluribus-header-btn { box-sizing:border-box; display:inline-flex; align-items:center; gap:4px; height:24px; max-width:280px; padding:0 8px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:999px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; line-height:18px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; -webkit-app-region:no-drag; }
-.pluribus-header-btn-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-@media (hover: hover) { .pluribus-header-btn:hover:not(:disabled) { background:var(--dsw-alias-bg-layer-2); } }
-.pluribus-header-btn:active:not(:disabled) { background:var(--dsw-alias-interactive-bg-active); }
-.pluribus-header-btn[aria-expanded='true'] { background:var(--dsw-alias-bg-layer-2); }
-.pluribus-header-btn:disabled { cursor:default; opacity:0.6; }
-.pluribus-header-btn:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
-.pluribus-header-caret { flex:none; color:var(--dsw-alias-label-tertiary); }
-.pluribus-pop { position:relative; display:inline-flex; align-items:center; -webkit-app-region:no-drag; }
-.pluribus-backdrop { position:fixed; inset:0; z-index:1099; }
 .pluribus-menu { position:absolute; top:calc(100% + 6px); right:0; z-index:1100; box-sizing:border-box; min-width:220px; max-width:320px; max-height:360px; overflow:auto; margin:0; padding:4px; display:flex; flex-direction:column; gap:0; border:0; border-radius:var(--dsw-radius-lg); background:var(--dsw-menu-surface-fill); -webkit-backdrop-filter:var(--dsw-menu-backdrop-filter); backdrop-filter:var(--dsw-menu-backdrop-filter); box-shadow:var(--dsw-elevation-prominent); --dsh-menu-row-height:34px; --dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2); --dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2); }
 .pluribus-menu-title { padding:6px 8px 4px; font-size:11px; line-height:16px; color:var(--dsw-alias-label-secondary); }
 .pluribus-menu-item { display:flex; align-items:center; gap:6px; width:100%; box-sizing:border-box; min-height:var(--dsh-menu-row-height, 34px); padding:6px 8px; border:none; border-radius:var(--dsw-radius-md); background:transparent; cursor:pointer; font:inherit; font-size:13px; line-height:20px; color:var(--dsw-alias-label-primary); text-align:left; }
@@ -324,7 +471,7 @@ window.__ModuleLoader__.load({
 .pluribus-check input:checked { border-color:var(--dsw-alias-button-primary-fill); background:var(--dsw-alias-button-primary-fill); }
 .pluribus-check input:checked::after { content:''; position:absolute; left:4.5px; top:1.5px; width:4.5px; height:8.5px; border:solid var(--dsw-alias-label-primary-foreground); border-width:0 1.6px 1.6px 0; transform:rotate(42deg); }
 .pluribus-check input:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px; }
-.pluribus-panel-actions { display:flex; gap:6px; align-items:center; }
+.pluribus-panel-actions { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
 .pluribus-lan-addr { margin:0; }
 .pluribus-code { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12px; padding:2px 6px; border-radius:var(--dsw-radius-sm); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); user-select:text; cursor:text; }
 .pluribus-global { height:100%; min-height:0; overflow:auto; box-sizing:border-box; padding:0 clamp(20px, 4vw, 48px) 48px; color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-base); font-size:13px; }
@@ -344,7 +491,7 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
 .pluribus-global-addrs { display:flex; flex-wrap:wrap; gap:4px; }
 .pluribus-global-hint { line-height:16px; }
 .pluribus-global-subhead { margin-top:4px; padding-top:8px; border-top:0.5px solid var(--dsw-alias-border-l1); font-size:11px; text-transform:uppercase; letter-spacing:0.04em; color:var(--dsw-alias-label-secondary); }
-.pluribus-global-device { display:flex; align-items:center; gap:6px; padding:4px 0; font-size:12px; }
+.pluribus-global-device { display:flex; align-items:center; gap:6px; padding:4px 0; font-size:12px; flex-wrap:wrap; }
 .pluribus-global-devicename { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pluribus-global-room { display:flex; flex-direction:column; gap:3px; padding:8px 10px; border:0.5px solid var(--dsw-alias-border-l1); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-base); }
 .pluribus-global-roomhead { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
@@ -363,6 +510,55 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
 .pluribus-global-sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
 @media (max-width: 900px) { .pluribus-global-grid { grid-template-columns:minmax(0, 1fr); } }
 @media (max-width: 760px) { .pluribus-side { display:none; } .pluribus-msg { max-width:96%; } }
+/* ---- @ button + member overlay ---- */
+.pluribus-at-btn { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; padding:0; border:none; border-radius:var(--dsw-radius-sm); background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:16px; line-height:1; cursor:pointer; }
+.pluribus-at-btn:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
+.pluribus-at-btn.on { background:var(--dsw-alias-interactive-bg-active); color:var(--dsw-alias-label-primary); }
+.pluribus-at-btn:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
+.pluribus-members { position:fixed; left:50%; bottom:120px; transform:translateX(-50%); z-index:1200; box-sizing:border-box; width:min(360px, calc(100vw - 24px)); max-height:min(460px, 60vh); overflow:auto; display:flex; flex-direction:column; gap:2px; padding:6px; border-radius:var(--dsw-radius-lg); background:var(--dsw-menu-surface-fill); -webkit-backdrop-filter:var(--dsw-menu-backdrop-filter); backdrop-filter:var(--dsw-menu-backdrop-filter); box-shadow:var(--dsw-elevation-prominent); }
+.pluribus-members-head { padding:4px 6px; }
+.pluribus-members-title { font-size:12px; font-weight:600; }
+.pluribus-members-search { margin:4px 2px 6px; }
+.pluribus-members-section { display:flex; flex-direction:column; gap:1px; padding:2px 0; border-top:0.5px solid var(--dsw-alias-border-l1); }
+.pluribus-members-section-title { padding:4px 6px 2px; font-size:11px; color:var(--dsw-alias-label-secondary); }
+.pluribus-members-item { display:flex; align-items:center; gap:6px; width:100%; box-sizing:border-box; min-height:30px; padding:4px 8px; border:none; border-radius:var(--dsw-radius-md); background:transparent; color:var(--dsw-alias-label-primary); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+.pluribus-members-item:hover, .pluribus-members-item.active { background:var(--dsw-alias-interactive-bg-hover); }
+.pluribus-members-item:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:-1px; }
+.pluribus-members-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pluribus-members-ep { flex:none; }
+/* ---- source header above a pluribus user bubble ---- */
+.pluribus-source { display:flex; align-items:center; gap:8px; margin:2px 0 4px; padding:0 2px; font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); }
+.pluribus-source-avatar { flex:none; display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:50%; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); font-size:11px; font-weight:600; }
+.pluribus-source-body { min-width:0; display:flex; flex-direction:column; gap:1px; }
+.pluribus-source-line { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.pluribus-source-name { color:var(--dsw-alias-label-primary); font-weight:600; }
+.pluribus-source-ep, .pluribus-source-time { color:var(--dsw-alias-label-secondary); }
+.pluribus-source-meta { display:flex; gap:6px; flex-wrap:wrap; }
+.pluribus-placeholder { color:var(--dsw-alias-label-tertiary); }
+/* ---- composer dock: pending tasks + undelivered hints ---- */
+.pluribus-dock { display:flex; flex-direction:column; gap:4px; padding:4px 2px; font-size:12px; }
+.pluribus-dock-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:4px 8px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-1); }
+.pluribus-dock-text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pluribus-dock-error { color:var(--dsw-alias-state-error-primary); }
+/* ---- global pairing request dialog ---- */
+.pluribus-pair-backdrop { position:fixed; inset:0; z-index:1300; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,0.28); }
+.pluribus-pair-dialog { box-sizing:border-box; width:min(380px, calc(100vw - 24px)); display:flex; flex-direction:column; gap:8px; padding:14px 16px; border-radius:var(--dsw-radius-lg); background:var(--dsw-alias-bg-layer-1); box-shadow:var(--dsw-elevation-prominent); }
+.pluribus-pair-title { font-size:14px; font-weight:600; }
+.pluribus-pair-from { display:flex; flex-direction:column; gap:2px; }
+.pluribus-pair-name { font-size:13px; font-weight:600; }
+.pluribus-pair-localcode { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.pluribus-pair-actions { display:flex; gap:6px; justify-content:flex-end; }
+.pluribus-pair-error { color:var(--dsw-alias-state-error-primary); font-size:12px; }
+/* ---- management page ---- */
+.pluribus-confirm { display:inline-flex; align-items:center; gap:4px; }
+.pluribus-admin-grid2 { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:10px; }
+.pluribus-admin-inline { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.pluribus-admin-inline > .pluribus-input { flex:1; min-width:120px; }
+.pluribus-admin-item { display:flex; flex-direction:column; gap:4px; padding:8px 10px; border:0.5px solid var(--dsw-alias-border-l1); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-base); }
+.pluribus-admin-itemhead { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.pluribus-admin-sections { display:flex; flex-direction:column; gap:16px; }
+.pluribus-name-input { max-width:280px; }
+@media (max-width: 760px) { .pluribus-admin-grid2 { grid-template-columns:minmax(0, 1fr); } }
 `
 
     function call(ctx, method, payload, signal) {
@@ -378,7 +574,7 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
     }
 
     // ------------------------------------------------------------ pure helpers
-    // Kept React-free so tests/client*.test.mjs can exercise them in a VM
+    // Kept React-free so tests/client.test.mjs can exercise them in a VM
     // without a DOM. The components below only call these.
 
     /** Peers that are not yet members of `room` (pass room=null for "any peer"). */
@@ -398,6 +594,28 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       return addrs.filter(a => typeof a === 'string' && a.length > 0).map(a => `${a}:${port}`)
     }
 
+    /** Best-effort "ip:port" for one device card (self status / peer / discovery record). */
+    function deviceEndpoint(device) {
+      if (!device || typeof device !== 'object') return ''
+      const eps = Array.isArray(device.lanEndpoints) ? device.lanEndpoints : []
+      for (const ep of eps) {
+        if (ep && ep.host && ep.port) return `${ep.host}:${ep.port}`
+      }
+      const port = Number(device.lanPort || 0)
+      const addrs = Array.isArray(device.lanAddrs) ? device.lanAddrs : []
+      if (port && addrs.length) return `${addrs[0]}:${port}`
+      return device.address ? String(device.address) : ''
+    }
+
+    /** Every "ip:port" endpoint advertised by a pairing invite's sender. */
+    function inviteEndpoints(invite) {
+      const from = invite?.from || {}
+      const port = Number(from.lanPort || 0)
+      const addrs = Array.isArray(from.lanAddrs) ? from.lanAddrs : []
+      if (!port) return []
+      return addrs.filter(a => typeof a === 'string' && a.length > 0).map(a => `${a}:${port}`)
+    }
+
     /** New messages per room from the last-seen seq map. Unknown rooms start at their lastSeq. */
     function unreadCounts(rooms, seen) {
       const out = {}
@@ -410,35 +628,34 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       return out
     }
 
-    /** Which room the view should show: keep a valid current choice, else bound room, else first room. */
-    function pickRoomId(rooms, bindingRoomId, currentRoomId) {
-      const list = Array.isArray(rooms) ? rooms : []
-      const has = (id) => id !== null && id !== undefined && list.some(r => r && r.id === id)
-      if (has(currentRoomId)) return currentRoomId
-      if (has(bindingRoomId)) return bindingRoomId
-      return list.length > 0 ? (list[0].id ?? null) : null
-    }
-
     /** Immutable add/remove for the checkbox selection arrays. */
     function toggleId(ids, id) {
       const list = Array.isArray(ids) ? ids : []
       return list.includes(id) ? list.filter(x => x !== id) : [...list, id]
     }
 
-    /** Rows for the header "加入协作" popover. */
-    function joinMenuItems(rooms, bindingRoomId) {
-      return (Array.isArray(rooms) ? rooms : []).filter(r => r && r.id).map(r => ({
-        id: r.id,
-        title: r.title || r.id,
-        current: r.id === bindingRoomId,
-        members: Array.isArray(r.members) ? r.members.length : 0,
-      }))
+    /** Snapshot fields shared by the management page and the composer dock. */
+    function pickSnapshotFields(snapshot, base) {
+      const s = snapshot && typeof snapshot === 'object' ? snapshot : {}
+      const b = base && typeof base === 'object' ? base : {}
+      const arr = (key) => (Array.isArray(s[key]) ? s[key] : (Array.isArray(b[key]) ? b[key] : []))
+      return {
+        status: s.status || b.status || null,
+        rooms: arr('rooms'),
+        peers: arr('peers'),
+        tasks: arr('tasks'),
+        groups: arr('groups'),
+        discovered: arr('discovered'),
+        pendingInvites: arr('pendingInvites'),
+        blocked: arr('blocked'),
+        reads: s.reads && typeof s.reads === 'object' ? s.reads : (b.reads && typeof b.reads === 'object' ? b.reads : {}),
+      }
     }
 
     /**
-     * Merge one events.poll snapshot into the view state WITHOUT dropping the
-     * fields another fetch owns (messages are fetched by room.messages). The
-     * old code replaced the whole object and crashed on state.messages.
+     * Merge one events.poll snapshot into the session view state WITHOUT dropping
+     * fields another fetch owns. Kept for backward compatibility; the native
+     * conversation now renders the rows itself (the old tab is gone).
      */
     function applySnapshot(prev, snap, sessionId) {
       const base = prev && typeof prev === 'object' ? prev : {}
@@ -446,10 +663,7 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       const bindings = snapshot.bindings && typeof snapshot.bindings === 'object' ? snapshot.bindings : null
       return {
         ...base,
-        status: snapshot.status || base.status || null,
-        rooms: Array.isArray(snapshot.rooms) ? snapshot.rooms : (Array.isArray(base.rooms) ? base.rooms : []),
-        peers: Array.isArray(snapshot.peers) ? snapshot.peers : (Array.isArray(base.peers) ? base.peers : []),
-        tasks: Array.isArray(snapshot.tasks) ? snapshot.tasks : (Array.isArray(base.tasks) ? base.tasks : []),
+        ...pickSnapshotFields(snapshot, base),
         binding: bindings ? (bindings[sessionId] || null) : (base.binding || null),
         messages: Array.isArray(base.messages) ? base.messages : [],
       }
@@ -461,23 +675,18 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       return a.roomId === b.roomId
     }
 
-    // ----- global panel helpers (React-free; tested in tests/client.test.mjs)
-
-    /** Merge an events.poll snapshot for the root-scoped global panel. Never drops bindings/last previews. */
+    /**
+     * Merge an events.poll snapshot for the root-scoped management page. Never
+     * drops bindings; never owns any edit draft (name/group/room drafts live in
+     * separate React state so a poll can never overwrite them).
+     */
     function applyPanelSnapshot(prev, snap) {
       const base = prev && typeof prev === 'object' ? prev : {}
       const snapshot = snap && typeof snap === 'object' ? snap : {}
       const bindings = snapshot.bindings && typeof snapshot.bindings === 'object'
         ? snapshot.bindings
         : (base.bindings && typeof base.bindings === 'object' ? base.bindings : {})
-      return {
-        ...base,
-        status: snapshot.status || base.status || null,
-        rooms: Array.isArray(snapshot.rooms) ? snapshot.rooms : (Array.isArray(base.rooms) ? base.rooms : []),
-        peers: Array.isArray(snapshot.peers) ? snapshot.peers : (Array.isArray(base.peers) ? base.peers : []),
-        tasks: Array.isArray(snapshot.tasks) ? snapshot.tasks : (Array.isArray(base.tasks) ? base.tasks : []),
-        bindings,
-      }
+      return { ...base, ...pickSnapshotFields(snapshot, base), bindings }
     }
 
     /** First poll: every room starts "seen" at its lastSeq so old history never shows as unread. */
@@ -582,6 +791,16 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       } catch { return null }
     }
 
+    /** Switch the main column to the Pluribus management page (sidebar entry id "pluribus"). */
+    function openManagePage(ctx) {
+      try {
+        const serviceName = 'layout'
+        const layout = (typeof ctx?.get === 'function' ? ctx.get(serviceName) : null) ?? ctx?.[serviceName]
+        if (typeof layout?.selectPanel === 'function') { layout.selectPanel('pluribus'); return true }
+      } catch { /* fall through */ }
+      return false
+    }
+
     function timeLabel(t) {
       try {
         const d = new Date(t)
@@ -591,6 +810,129 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
 
     function statusLabel(t, s) {
       return t(`task.status.${s || 'queued'}`)
+    }
+
+    // ----- @ member overlay helpers
+
+    /**
+     * Rows for the @ member overlay: 全体成员 / 分组 / 设备, filtered by `query`.
+     * `token` is the plain text inserted after "@" (no markup, no chips).
+     */
+    function memberSections({ status, peers, groups, query } = {}) {
+      const q = String(query || '').trim().toLowerCase()
+      const selfId = status?.deviceId || ''
+      const selfName = status?.deviceName || selfId || ''
+      const selfEndpoint = lanEndpointLabels(status)[0] || ''
+      const devices = (selfId || selfName)
+        ? [{ kind: 'device', deviceId: selfId, name: selfName, token: selfName, transport: 'self', online: true, endpoint: selfEndpoint, isSelf: true }]
+        : []
+      for (const p of Array.isArray(peers) ? peers : []) {
+        if (!p || !p.deviceId || p.deviceId === selfId) continue
+        const name = p.name || p.deviceId
+        devices.push({
+          kind: 'device', deviceId: p.deviceId, name, token: name,
+          transport: p.transport || '', online: p.online !== false,
+          endpoint: deviceEndpoint(p), isSelf: false,
+        })
+      }
+      const groupRows = [{ kind: 'group', id: 'local', name: '本地', token: '本地', memberDeviceIds: selfId ? [selfId] : [], builtin: true }]
+      for (const g of Array.isArray(groups) ? groups : []) {
+        if (!g || !g.id || !g.name) continue
+        groupRows.push({
+          kind: 'group', id: g.id, name: g.name, token: g.name,
+          memberDeviceIds: Array.isArray(g.memberDeviceIds) ? g.memberDeviceIds : [], builtin: false,
+        })
+      }
+      const hit = (row, extra) => !q || `${row.name} ${extra || ''}`.toLowerCase().includes(q)
+      const allRow = { kind: 'all', id: 'all', name: '全体成员', token: '全体成员' }
+      return {
+        query: q,
+        all: hit(allRow) ? allRow : null,
+        groups: groupRows.filter(g => hit(g, String(g.memberDeviceIds.length))),
+        devices: devices.filter(d => hit(d, d.endpoint || '')),
+      }
+    }
+
+    /** Flatten memberSections into the keyboard order (all → groups → devices). */
+    function flattenMembers(sections) {
+      const out = []
+      if (sections?.all) out.push(sections.all)
+      for (const g of sections?.groups || []) out.push(g)
+      for (const d of sections?.devices || []) out.push(d)
+      return out
+    }
+
+    /**
+     * Insert "@name " as PLAIN TEXT into the native composer.
+     * 1) inputActions.insertText(text, inputActions.captureInsertion()) — revision guarded
+     * 2) inputActions.setDraft(text) — replace the whole draft (documented DSH InputActions API)
+     * 3) give up → the caller shows the "type it manually" hint
+     * Returns { ok, via: 'insertText'|'setDraft'|'manual', text }.
+     */
+    function insertPlainMention(inputActions, name) {
+      const text = `@${name} `
+      try {
+        if (inputActions && typeof inputActions.insertText === 'function' && typeof inputActions.captureInsertion === 'function') {
+          const span = inputActions.captureInsertion()
+          const ok = inputActions.insertText(text, span)
+          if (ok !== false) return { ok: true, via: 'insertText', text }
+        }
+      } catch { /* fall through to setDraft */ }
+      try {
+        if (inputActions && typeof inputActions.setDraft === 'function') {
+          inputActions.setDraft(text)
+          return { ok: true, via: 'setDraft', text }
+        }
+      } catch { /* fall through to manual */ }
+      return { ok: false, via: 'manual', text }
+    }
+
+    // ----- source header helper (conversation.chat.user.before)
+
+    /** Which label the source header shows for a pluribus source object. */
+    function sourceType(source) {
+      if (!source || typeof source !== 'object') return 'room'
+      if (source.taskId) return 'task'
+      if (source.form === 'notice') return 'notice'
+      return 'room'
+    }
+
+    /** Pure model for the header above a pluribus user bubble. */
+    function sourceHeaderModel(source) {
+      const s = source && typeof source === 'object' ? source : {}
+      const name = String(s.senderName || s.senderDeviceId || '')
+      return {
+        name,
+        initial: name ? name.slice(0, 1).toUpperCase() : '·',
+        endpoint: String(s.senderEndpoint || s.endpoint || ''),
+        transport: String(s.senderTransport || s.transport || ''),
+        time: s.time ?? s.at ?? null,
+        kind: sourceType(s),
+        roomName: String(s.roomName || ''),
+        seq: s.seq,
+        taskId: s.taskId || '',
+        summary: String(s.summary || ''),
+      }
+    }
+
+    // ----- composer dock helper
+
+    /**
+     * Tasks the composer dock shows for one session:
+     *  - pending: awaiting-confirm tasks addressed to this device (always visible)
+     *  - active:  queued/running tasks of this device in the bound room (cancel)
+     *  - waiting: outbound placeholders that could not be delivered yet (waiting flag)
+     */
+    function dockTasks(tasks, opts = {}) {
+      const selfId = opts.selfId
+      const roomId = opts.roomId || null
+      const list = (Array.isArray(tasks) ? tasks : []).filter(t => t && t.id)
+      const inRoom = t => !roomId || !t.roomId || t.roomId === roomId
+      return {
+        pending: list.filter(t => t.status === 'awaiting-confirm' && taskIsLocal(t, selfId)),
+        active: list.filter(t => (t.status === 'queued' || t.status === 'running') && taskIsLocal(t, selfId) && inRoom(t)),
+        waiting: list.filter(t => t.waiting === true && inRoom(t)),
+      }
     }
 
     function TaskCard({ task, t, onConfirm, onDeny, onCancel, canAct = true, busy = false }) {
@@ -610,597 +952,537 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       )
     }
 
-    function PluribusView(props) {
-      const { sessionId, t, ctx } = props
-      const [state, setState] = useState({ status: null, rooms: [], peers: [], tasks: [], binding: null, messages: [] })
-      const [roomId, setRoomId] = useState(null)
-      const [text, setText] = useState('')
+    // ================================================================ native conversation pieces
+
+    // The @ button (conversation.input.left) and the member overlay
+    // (conversation.input.overlay) live in two different slot entries, so they
+    // share a tiny module-level open-state store keyed by sessionId.
+    const atMenu = {
+      open: new Map(),
+      listeners: new Set(),
+      isOpen(sessionId) { return Boolean(this.open.get(sessionId)) },
+      set(sessionId, value) {
+        const prev = this.isOpen(sessionId)
+        if (prev === Boolean(value)) return
+        if (value) this.open.set(sessionId, true); else this.open.delete(sessionId)
+        for (const fn of [...this.listeners]) { try { fn(sessionId) } catch { /* ignore */ } }
+      },
+      toggle(sessionId) { this.set(sessionId, !this.isOpen(sessionId)) },
+      subscribe(fn) { this.listeners.add(fn); return () => { this.listeners.delete(fn) } },
+    }
+
+    function useAtMenu(sessionId) {
+      const [open, setOpen] = useState(() => atMenu.isOpen(sessionId))
+      useEffect(() => {
+        const sync = () => setOpen(atMenu.isOpen(sessionId))
+        const off = atMenu.subscribe(sync)
+        sync()
+        return () => { if (typeof off === 'function') off() }
+      }, [sessionId])
+      return open
+    }
+
+    /** conversation.input.left — the independent @ button. */
+    function AtButton(props) {
+      const { t, sessionId } = props
+      const open = useAtMenu(sessionId)
+      return [
+        h('style', { key: 'pluribus-at-css' }, css),
+        h('button', {
+          key: 'pluribus-at-btn', type: 'button',
+          className: 'pluribus-at-btn' + (open ? ' on' : ''),
+          title: t('at.button'), 'aria-label': t('at.button'),
+          'aria-haspopup': 'dialog', 'aria-expanded': open,
+          onClick: () => atMenu.toggle(sessionId),
+        }, '@'),
+      ]
+    }
+
+    /**
+     * conversation.input.overlay — independent member picker.
+     * Only while open: window keydown (↑↓ / Enter / Esc), never touches the
+     * native slash-menu (order 0) or command-popup (order 1).
+     */
+    function MembersOverlay(props) {
+      const { t, ctx, sessionId, inputActions } = props
+      const open = useAtMenu(sessionId)
+      const [state, setState] = useState({ status: null, peers: [], groups: [] })
+      const [query, setQuery] = useState('')
+      const [active, setActive] = useState(0)
+      const [manual, setManual] = useState('')
+      const activeRef = useRef(0)
+      const itemsRef = useRef([])
+      const Portal = typeof props.useDocumentPortal === 'function' ? props.useDocumentPortal() : null
+
+      useEffect(() => {
+        if (!open) return
+        let alive = true
+        let timer = null
+        const load = async () => {
+          try {
+            const snap = await call(ctx, 'events.poll', {})
+            if (alive) setState(prev => applyPanelSnapshot(prev, snap))
+          } catch { /* keep previous */ }
+        }
+        load()
+        timer = setInterval(load, 4000)
+        return () => { alive = false; clearInterval(timer) }
+      }, [open, ctx])
+
+      useEffect(() => {
+        if (!open) { setQuery(''); setActive(0); setManual('') }
+      }, [open])
+
+      const close = useCallback(() => atMenu.set(sessionId, false), [sessionId])
+
+      const sections = memberSections({ status: state.status, peers: state.peers, groups: state.groups, query })
+      const items = flattenMembers(sections)
+      itemsRef.current = items
+      const current = items.length ? Math.min(Math.max(0, active), items.length - 1) : -1
+
+      useEffect(() => { activeRef.current = current }, [current])
+
+      const choose = useCallback((item) => {
+        if (!item) return
+        if (item.kind === 'manage') {
+          if (openManagePage(ctx)) close()
+          else setManual(t('at.manage.hint'))
+          return
+        }
+        const res = insertPlainMention(inputActions, item.token || item.name)
+        if (res.ok) { setManual(''); close() }
+        else setManual(t('at.manual', { name: item.token || item.name }))
+      }, [close, ctx, inputActions, t])
+
+      // Keyboard is ours ONLY while the overlay is open; listener is removed on close/unmount.
+      useEffect(() => {
+        if (!open) return
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+        const onKeyDown = (e) => {
+          const key = e?.key
+          if (!key) return
+          const swallow = () => { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation() }
+          if (key === 'Escape') { swallow(); close(); return }
+          if (key === 'ArrowDown' || key === 'ArrowUp') {
+            swallow()
+            const list = itemsRef.current
+            if (!list.length) return
+            const cur = activeRef.current
+            const next = key === 'ArrowDown' ? (cur + 1) % list.length : (cur - 1 + list.length) % list.length
+            activeRef.current = next
+            setActive(next)
+            return
+          }
+          if (key === 'Enter') {
+            if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return
+            swallow()
+            const list = itemsRef.current
+            if (!list.length) return
+            choose(list[Math.min(activeRef.current, list.length - 1)])
+          }
+        }
+        // Capture phase: while open, these keys belong to the member overlay
+        // and never reach the native composer (or the native slash menus).
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => { if (typeof window.removeEventListener === 'function') window.removeEventListener('keydown', onKeyDown, true) }
+      }, [open, close, choose])
+
+      if (!open) return null
+
+      const transportTag = (tr) => {
+        if (!tr) return null
+        const known = tr === 'lan' || tr === 'relay' || tr === 'self'
+        const cls = tr === 'lan' ? ' lan' : tr === 'relay' ? ' relay' : ''
+        return h('span', { className: `pluribus-tag${cls}` }, t(`transport.${known ? tr : 'unknown'}`))
+      }
+
+      const row = (item, index) => {
+        const activeRow = index === current
+        const label = item.kind === 'all' ? t('at.all') : item.kind === 'manage' ? t('at.manage') : item.name
+        const children = []
+        if (item.kind === 'device') children.push(h('span', { key: 'dot', className: 'pluribus-dot' + (item.online ? ' on' : '') }))
+        children.push(h('span', { key: 'name', className: 'pluribus-members-name' }, label))
+        if (item.kind === 'all') children.push(h('span', { key: 'sub', className: 'pluribus-menu-item-meta' }, t('at.all.sub')))
+        if (item.kind === 'group' && item.builtin) children.push(h('span', { key: 'bi', className: 'pluribus-tag' }, t('at.group.builtin')))
+        if (item.kind === 'group' && !item.builtin) children.push(h('span', { key: 'cnt', className: 'pluribus-menu-item-meta' }, t('at.group.members', { count: item.memberDeviceIds.length })))
+        if (item.kind === 'device') {
+          if (item.isSelf) children.push(h('span', { key: 'self', className: 'pluribus-tag' }, t('transport.self')))
+          else children.push(transportTag(item.transport))
+          if (item.endpoint) children.push(h('span', { key: 'ep', className: 'pluribus-members-ep pluribus-muted' }, item.endpoint))
+        }
+        return h('button', {
+          key: `${item.kind}:${item.id || item.deviceId || item.name || 'x'}`,
+          type: 'button', role: 'menuitem',
+          className: 'pluribus-members-item' + (activeRow ? ' active' : ''),
+          onMouseEnter: () => { activeRef.current = index; setActive(index) },
+          onClick: () => choose(item),
+        }, children)
+      }
+
+      const children = [
+        h('div', { key: 'head', className: 'pluribus-members-head' },
+          h('div', { className: 'pluribus-members-title' }, t('at.title')),
+          h('div', { className: 'pluribus-muted' }, t('at.hint')),
+        ),
+        h('input', {
+          key: 'search', className: 'pluribus-input pluribus-members-search', value: query,
+          placeholder: t('at.search'), 'aria-label': t('at.search'), autoFocus: true,
+          onChange: e => { setQuery(e.target.value); setActive(0) },
+        }),
+      ]
+      if (sections.all) {
+        children.push(h('div', { key: 'all', className: 'pluribus-members-section' }, row(sections.all, 0)))
+      }
+      if (sections.groups.length) {
+        const offset = items.indexOf(sections.groups[0])
+        children.push(h('div', { key: 'groups', className: 'pluribus-members-section' },
+          h('div', { className: 'pluribus-members-section-title' }, t('at.groups')),
+          sections.groups.map((g, i) => row(g, offset + i)),
+        ))
+      }
+      if (sections.devices.length) {
+        const offset = items.indexOf(sections.devices[0])
+        children.push(h('div', { key: 'devices', className: 'pluribus-members-section' },
+          h('div', { className: 'pluribus-members-section-title' }, t('at.devices')),
+          sections.devices.map((d, i) => row(d, offset + i)),
+        ))
+      }
+      if (!items.length) children.push(h('div', { key: 'empty', className: 'pluribus-members-item pluribus-muted' }, t('at.empty')))
+      children.push(h('div', { key: 'manage', className: 'pluribus-members-section' },
+        row({ kind: 'manage', id: 'manage', name: t('at.manage') }, items.length),
+      ))
+      if (manual) children.push(h('div', { key: 'manual', className: 'pluribus-muted', role: 'status' }, manual))
+
+      const panel = h('div', { className: 'pluribus-members', role: 'dialog', 'aria-label': t('at.title') }, children)
+      const style = h('style', { key: 'pluribus-members-css' }, css)
+      if (Portal) return [style, h(Portal, { key: 'pluribus-members-portal' }, panel)]
+      return [style, panel]
+    }
+
+    // Durable `pluribus` sources only carry sender ids/names (see Host
+    // createPluribusMessage); the endpoint/transport are resolved lazily from
+    // events.poll once per short TTL and shared by all headers.
+    const sourceInfoByCtx = new WeakMap()
+
+    function sourceInfoFor(ctx) {
+      if (!ctx || typeof ctx !== 'object') return { at: 0, status: null, peers: [], inflight: null }
+      let info = sourceInfoByCtx.get(ctx)
+      if (!info) { info = { at: 0, status: null, peers: [], inflight: null }; sourceInfoByCtx.set(ctx, info) }
+      return info
+    }
+
+    function refreshSourceInfo(ctx) {
+      const info = sourceInfoFor(ctx)
+      if (Date.now() - info.at < 5000) return Promise.resolve(info)
+      if (info.inflight) return info.inflight
+      info.inflight = call(ctx, 'events.poll', {}).then((snap) => {
+        info.at = Date.now()
+        info.status = snap?.status || null
+        info.peers = Array.isArray(snap?.peers) ? snap.peers : []
+        return info
+      }).catch(() => info).then((value) => { info.inflight = null; return value })
+      return info.inflight
+    }
+
+    /** Message-time cache for durable pluribus sources: key `${roomId}:${seq}` → ms. */
+    const messageTimeByCtx = new WeakMap()
+
+    /** conversation.chat.user.before — the source header above a pluribus user bubble. */
+    function SourceHeader(props) {
+      const { t, ctx } = props
+      const source = props.matched
+      const [, bump] = useState(0)
+      useEffect(() => {
+        if (!ctx) return
+        let alive = true
+        refreshSourceInfo(ctx).then(() => { if (alive) bump(v => v + 1) })
+        return () => { alive = false }
+      }, [ctx, source?.senderDeviceId, source?.senderName])
+      // The durable source carries no time; resolve it from the room log by seq.
+      useEffect(() => {
+        if (!ctx || !source?.roomId || source?.seq === undefined || source?.seq === null) return
+        if (source.time !== undefined && source.time !== null) return
+        let alive = true
+        call(ctx, 'room.messages', { roomId: source.roomId, sinceSeq: Number(source.seq) - 1, limit: 1 }).then((page) => {
+          const msg = (page && Array.isArray(page.messages) && page.messages[0]) || null
+          if (!alive || !msg || !msg.time) return
+          const cache = messageTimeByCtx.get(ctx) || new Map()
+          cache.set(`${source.roomId}:${source.seq}`, msg.time)
+          messageTimeByCtx.set(ctx, cache)
+          bump(v => v + 1)
+        }).catch(() => { /* time stays unknown */ })
+        return () => { alive = false }
+      }, [ctx, source?.roomId, source?.seq, source?.time])
+
+      const info = sourceInfoFor(ctx)
+      const m = sourceHeaderModel(source)
+      let endpoint = m.endpoint
+      let transport = m.transport
+      let time = m.time
+      if (time === null && source?.roomId && source?.seq !== undefined && source?.seq !== null) {
+        const cache = messageTimeByCtx.get(ctx)
+        const hit = cache && cache.get(`${source.roomId}:${source.seq}`)
+        if (hit) time = hit
+      }
+      const senderId = source?.senderDeviceId
+      if (senderId && info.status) {
+        if (senderId === info.status.deviceId) {
+          if (!endpoint) endpoint = lanEndpointLabels(info.status)[0] || ''
+          if (!transport) transport = 'self'
+        } else {
+          const peer = info.peers.find(p => p && p.deviceId === senderId)
+          if (peer) {
+            if (!endpoint) endpoint = deviceEndpoint(peer)
+            if (!transport) transport = peer.transport || ''
+          }
+        }
+      }
+      if (!m.name && senderId) m.name = senderId
+      const transportKey = transport === 'lan' ? 'transport.lan' : transport === 'relay' ? 'transport.relay' : transport === 'self' ? 'transport.self' : ''
+      return h('div', { className: 'pluribus-source', 'data-pluribus-source': 'true' },
+        h('style', null, css),
+        h('span', { className: 'pluribus-source-avatar', 'aria-hidden': 'true' }, m.initial),
+        h('div', { className: 'pluribus-source-body' },
+          h('div', { className: 'pluribus-source-line' },
+            h('span', { className: 'pluribus-source-name' }, m.name || t('source.unknown')),
+            endpoint ? h('span', { className: 'pluribus-source-ep' }, endpoint) : null,
+            transportKey ? h('span', { className: `pluribus-tag ${transport}` }, t(transportKey)) : null,
+            h('span', { className: 'pluribus-tag' }, t(`source.type.${m.kind}`)),
+            time ? h('span', { className: 'pluribus-source-time' }, stampLabel(time)) : null,
+          ),
+          (m.roomName || m.seq !== undefined || m.taskId) ? h('div', { className: 'pluribus-source-meta pluribus-muted' },
+            m.roomName ? h('span', null, m.roomName) : null,
+            m.seq !== undefined && m.seq !== null ? h('span', null, `#${m.seq}`) : null,
+            m.taskId ? h('span', null, m.taskId) : null,
+          ) : null,
+        ),
+      )
+    }
+
+    const PLACEHOLDER_HINT = Object.freeze({ hint: 'placeholder.hint' })
+
+    /** conversation.input.placeholder chain selector (pure function of the owner). */
+    function selectPlaceholder(owner) {
+      return owner?.sessionId ? PLACEHOLDER_HINT : null
+    }
+
+    /** conversation.chat.user.before chain selector (pure; legacy xdev rows still render). */
+    function selectPluribusSource(owner) {
+      const kind = owner?.source?.kind
+      return kind === 'pluribus' || kind === 'xdev' ? owner.source : null
+    }
+
+    /** conversation.input.placeholder — "@ 派发 · 指令写在 @ 之后" (+ the bound room name). */
+    function PlaceholderHint(props) {
+      const { t, ctx, sessionId, matched } = props
+      const [room, setRoom] = useState('')
+      useEffect(() => {
+        if (!ctx || !sessionId) return
+        let alive = true
+        let timer = null
+        const load = async () => {
+          try {
+            const snap = await call(ctx, 'events.poll', {})
+            const b = snap?.bindings?.[sessionId]
+            const r = (snap?.rooms || []).find(x => x && x.id === b?.roomId)
+            if (alive) setRoom(r?.title || '')
+          } catch { /* keep previous */ }
+        }
+        load()
+        timer = setInterval(load, 5000)
+        return () => { alive = false; clearInterval(timer) }
+      }, [ctx, sessionId])
+      const hint = t(matched?.hint || 'placeholder.hint')
+      return h('span', { className: 'pluribus-placeholder' }, room ? `${t('placeholder.room', { room })} · ${hint}` : hint)
+    }
+
+    /** conversation.composer.dock — pending tasks + undelivered hints for this session. */
+    function TaskDock(props) {
+      const { t, ctx, sessionId } = props
+      const [state, setState] = useState({ status: null, tasks: [], bindings: {} })
+      const [busy, setBusy] = useState('')
       const [error, setError] = useState('')
-      const [loading, setLoading] = useState(true)
-      const [panel, setPanel] = useState(null) // null | 'new' | 'rename' | 'invite'
-      const [draft, setDraft] = useState({ title: '', goal: '', members: [] })
-      const [busy, setBusy] = useState(false)
-      const listRef = useRef(null)
-      const seenRef = useRef({}) // roomId -> last seq the user has seen
 
       const load = useCallback(async () => {
         try {
           const snap = await call(ctx, 'events.poll', {})
-          for (const r of (snap && snap.rooms) || []) {
-            if (r && r.id && seenRef.current[r.id] === undefined) {
-              const persisted = Number(snap.reads?.[r.id])
-              seenRef.current[r.id] = Number.isFinite(persisted) && persisted > 0 ? persisted : Number(r.lastSeq || 0)
-            }
-          }
-          setState(prev => applySnapshot(prev, snap, sessionId))
-          setError('')
-        } catch (e) {
-          setError(`${t('error')}: ${e?.message || e}`)
-        } finally {
-          setLoading(false)
-        }
-      }, [sessionId, t])
+          setState(prev => applyPanelSnapshot(prev, snap))
+        } catch { /* keep previous */ }
+      }, [ctx])
 
       useEffect(() => {
         let alive = true
+        let timer = null
         const tick = async () => {
           if (!alive) return
           await load()
           if (alive) timer = setTimeout(tick, 2000)
         }
-        let timer = setTimeout(tick, 0)
+        tick()
         return () => { alive = false; clearTimeout(timer) }
       }, [load])
 
-      // Keep a valid room selected: current choice, else the bound room, else the first room.
-      useEffect(() => {
-        const next = pickRoomId(state.rooms, state.binding?.roomId, roomId)
-        if (next !== roomId) setRoomId(next)
-      }, [state.binding, state.rooms, roomId])
-
-      const room = state.rooms.find(r => r.id === roomId) || null
-
-      // Load room messages when room changes
-      useEffect(() => {
-        if (!roomId) { setState(prev => ({ ...prev, messages: [] })); return }
-        let alive = true
-        const loadMessages = async () => {
-          try {
-            const page = await call(ctx, 'room.messages', { roomId, limit: 200 })
-            if (!alive) return
-            const messages = (page && page.messages) || []
-            let lastSeen = 0
-            for (const m of messages) lastSeen = Math.max(lastSeen, Number(m.seq || 0))
-            // Never let a short page pull the seen cursor backwards (that would
-            // show phantom unread for messages already anchored from lastSeq).
-            const before = Number(seenRef.current[roomId] || 0)
-            seenRef.current[roomId] = Math.max(before, lastSeen)
-            if (lastSeen > before) {
-              // Viewing the room marks its messages as read on the Host too.
-              call(ctx, 'room.read', { roomId, seq: lastSeen }).catch(() => {})
-            }
-            setState(prev => ({ ...prev, messages }))
-          } catch { /* keep previous */ }
-        }
-        loadMessages()
-        const timer = setInterval(loadMessages, 2000)
-        return () => { alive = false; clearInterval(timer) }
-      }, [roomId])
-
-      useEffect(() => {
-        const el = listRef.current
-        if (el) el.scrollTop = el.scrollHeight
-      }, [(state.messages || []).length])
-
-      const join = useCallback(async () => {
-        try {
-          const res = await call(ctx, 'room.join', { sessionId, roomId: room?.id || undefined })
-          setError('')
-          await load()
-          if (res?.roomId) setRoomId(res.roomId)
-        } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
-      }, [sessionId, room, load, t])
-
-      const send = useCallback(async () => {
-        const body = text.trim()
-        if (!body || !roomId) return
-        try {
-          await call(ctx, 'room.send', { roomId, text: body, sessionId, senderKind: 'human' })
-          setText('')
-          const page = await call(ctx, 'room.messages', { roomId, limit: 200 })
-          setState(prev => ({ ...prev, messages: (page && page.messages) || [] }))
-        } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
-      }, [text, roomId, sessionId, t])
-
-      const act = useCallback(async (method, payload) => {
-        try { await call(ctx, method, payload); await load() } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
-      }, [load, t])
-
-      // ----- room management (rename / invite / new / unbind)
-      const openNew = useCallback(() => {
-        setDraft({ title: '', goal: '', members: [] })
-        setError('')
-        setPanel('new')
-      }, [])
-
-      const openRename = useCallback(() => {
-        if (!room) return
-        setDraft({ title: room.title || '', goal: room.goal || '', members: [] })
-        setError('')
-        setPanel('rename')
-      }, [room])
-
-      const openInvite = useCallback(() => {
-        setDraft({ title: '', goal: '', members: [] })
-        setError('')
-        setPanel('invite')
-      }, [])
-
-      const unbind = useCallback(async () => {
+      const act = useCallback(async (method, taskId) => {
         if (busy) return
-        setBusy(true)
-        try {
-          await call(ctx, 'room.leave', { sessionId })
-          setPanel(null)
-          await load()
-        } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
-        finally { setBusy(false) }
-      }, [busy, sessionId, load, t])
+        setBusy(taskId)
+        try { await call(ctx, method, { taskId }); await load(); setError('') }
+        catch (e) { setError(e?.message || String(e)) }
+        finally { setBusy('') }
+      }, [busy, ctx, load])
 
-      const submitPanel = useCallback(async () => {
-        if (busy || !panel) return
-        if (panel === 'rename' && !draft.title.trim()) return
-        if (panel === 'invite' && !(draft.members || []).length) return
-        setBusy(true)
-        try {
-          if (panel === 'new') {
-            const created = await call(ctx, 'rooms.create', {
-              title: draft.title.trim() || undefined,
-              goal: draft.goal.trim(),
-              members: draft.members || [],
-              boundSessionId: sessionId,
-              boundSessionTitle: '',
-            })
-            if (created?.id) {
-              seenRef.current[created.id] = Number(created.lastSeq || 0)
-              // Refresh the snapshot BEFORE selecting the new room: selecting first lets
-              // the pickRoomId effect (which sees the old rooms list) fall back to the
-              // previous binding and undo the choice.
-              await load()
-              setRoomId(created.id)
-            }
-          } else if (panel === 'rename') {
-            await call(ctx, 'room.rename', { roomId, title: draft.title.trim(), goal: draft.goal.trim() })
-          } else {
-            await call(ctx, 'room.invite', { roomId, deviceIds: draft.members || [] })
-          }
-          setPanel(null)
-          await load()
-        } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
-        finally { setBusy(false) }
-      }, [busy, panel, draft, roomId, sessionId, load, t])
+      const selfId = state.status?.deviceId
+      const binding = state.bindings?.[sessionId] || null
+      const model = dockTasks(state.tasks, { selfId, roomId: binding?.roomId || null })
+      const total = model.pending.length + model.active.length + model.waiting.length
+      if (!total) return null
 
-      // tasks visible: those in this room or targeting this device
-      const tasks = (state.tasks || []).filter(task => (task.roomId && task.roomId === roomId) || task.toDeviceId === state.status?.deviceId || task.status === 'awaiting-confirm')
-
-      const sortedMessages = [...(state.messages || [])].sort((a, b) => (a.seq || 0) - (b.seq || 0))
-      const unread = unreadCounts(state.rooms, seenRef.current)
-      const busyMap = busyDeviceIds(state.tasks)
-      const boundHere = Boolean(state.binding && state.binding.roomId === roomId)
-      const lanLabels = lanEndpointLabels(state.status)
-      const candidates = inviteCandidates(state.peers, panel === 'new' ? null : room, state.status?.deviceId)
-
-      const renderNewRoomPanel = () => h('div', {
-        className: 'pluribus-panel', role: 'group', 'aria-label': t('room.manage.new'),
-        onKeyDown: e => { if (e.key === 'Escape') setPanel(null) },
-      },
-        h('label', { className: 'pluribus-field' },
-          h('span', { className: 'pluribus-label' }, t('room.new.title')),
-          h('input', {
-            className: 'pluribus-input', value: draft.title, placeholder: t('room.new.titlePlaceholder'), autoFocus: true,
-            onChange: e => setDraft(d => ({ ...d, title: e.target.value })),
-            onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); submitPanel() } },
-          }),
-        ),
-        h('label', { className: 'pluribus-field' },
-          h('span', { className: 'pluribus-label' }, t('room.new.goal')),
-          h('textarea', {
-            className: 'pluribus-textarea pluribus-goal', rows: 2, value: draft.goal, placeholder: t('room.new.goalPlaceholder'),
-            onChange: e => setDraft(d => ({ ...d, goal: e.target.value })),
-          }),
-        ),
-        h('div', { className: 'pluribus-field' },
-          h('span', { className: 'pluribus-label' }, t('room.new.members')),
-          candidates.length === 0 ? h('div', { className: 'pluribus-muted' }, t('room.invite.empty'))
-            : h('div', { className: 'pluribus-checks' }, candidates.map(p => h('label', { key: p.deviceId, className: 'pluribus-check' },
-              h('input', {
-                type: 'checkbox', checked: (draft.members || []).includes(p.deviceId),
-                onChange: () => setDraft(d => ({ ...d, members: toggleId(d.members || [], p.deviceId) })),
-              }),
-              h('span', null, p.name || p.deviceId),
-              p.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
-              p.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
-            ))),
-        ),
-        h('div', { className: 'pluribus-panel-actions' },
-          h('button', { className: 'pluribus-btn sm primary', disabled: busy, onClick: submitPanel }, t('room.new.submit')),
-          h('button', { className: 'pluribus-btn sm', onClick: () => setPanel(null) }, t('room.cancel')),
-        ),
-      )
-
-      const renderPanel = () => {
-        if (!panel) return null
-        if (panel === 'new') return renderNewRoomPanel()
-        return h('div', {
-          className: 'pluribus-panel', role: 'group',
-          'aria-label': panel === 'rename' ? t('room.manage.rename') : t('room.manage.invite'),
-          onKeyDown: e => { if (e.key === 'Escape') setPanel(null) },
-        },
-          panel === 'rename' ? h('label', { className: 'pluribus-field' },
-            h('span', { className: 'pluribus-label' }, t('room.new.title')),
-            h('input', {
-              className: 'pluribus-input', value: draft.title, placeholder: t('room.new.titlePlaceholder'), autoFocus: true,
-              onChange: e => setDraft(d => ({ ...d, title: e.target.value })),
-              onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); submitPanel() } },
-            }),
-          ) : null,
-          panel === 'rename' ? h('label', { className: 'pluribus-field' },
-            h('span', { className: 'pluribus-label' }, t('room.new.goal')),
-            h('textarea', {
-              className: 'pluribus-textarea pluribus-goal', rows: 2, value: draft.goal, placeholder: t('room.new.goalPlaceholder'),
-              onChange: e => setDraft(d => ({ ...d, goal: e.target.value })),
-            }),
-          ) : null,
-          panel === 'invite' ? h('div', { className: 'pluribus-field' },
-            h('span', { className: 'pluribus-label' }, t('room.invite.title')),
-            candidates.length === 0 ? h('div', { className: 'pluribus-muted' }, t('room.invite.empty'))
-              : h('div', { className: 'pluribus-checks' }, candidates.map(p => h('label', { key: p.deviceId, className: 'pluribus-check' },
-                h('input', {
-                  type: 'checkbox', checked: (draft.members || []).includes(p.deviceId),
-                  onChange: () => setDraft(d => ({ ...d, members: toggleId(d.members || [], p.deviceId) })),
-                }),
-                h('span', null, p.name || p.deviceId),
-                p.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
-                p.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
-              ))),
-          ) : null,
-          h('div', { className: 'pluribus-panel-actions' },
-            h('button', {
-              className: 'pluribus-btn sm primary',
-              disabled: busy || (panel === 'rename' && !draft.title.trim()) || (panel === 'invite' && !(draft.members || []).length),
-              onClick: submitPanel,
-            }, panel === 'rename' ? t('room.rename.submit') : t('room.invite.submit')),
-            h('button', { className: 'pluribus-btn sm', onClick: () => setPanel(null) }, t('room.cancel')),
-          ),
-        )
+      const rows = []
+      for (const task of model.pending) {
+        rows.push(h('div', { key: 'p:' + task.id, className: 'pluribus-dock-row' },
+          h('span', { className: 'pluribus-tag awaiting-confirm' }, t('task.status.awaiting-confirm')),
+          h('span', { className: 'pluribus-dock-text' }, task.instruction || t('task.unnamed')),
+          task.fromDeviceId ? h('span', { className: 'pluribus-muted' }, t('task.from', { name: task.fromDeviceId })) : null,
+          h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: busy === task.id, onClick: () => act('task.confirm', task.id) }, t('task.confirm')),
+          h('button', { type: 'button', className: 'pluribus-btn sm', disabled: busy === task.id, onClick: () => act('task.deny', task.id) }, t('task.deny')),
+        ))
+      }
+      for (const task of model.active) {
+        rows.push(h('div', { key: 'a:' + task.id, className: 'pluribus-dock-row' },
+          h('span', { className: `pluribus-tag ${task.status}` }, statusLabel(t, task.status)),
+          h('span', { className: 'pluribus-dock-text' }, task.instruction || t('task.unnamed')),
+          h('button', { type: 'button', className: 'pluribus-btn sm', disabled: busy === task.id, onClick: () => act('task.cancel', task.id) }, t('task.cancel')),
+        ))
+      }
+      for (const task of model.waiting) {
+        rows.push(h('div', { key: 'w:' + task.id, className: 'pluribus-dock-row' },
+          h('span', { className: 'pluribus-tag awaiting-confirm' }, t('task.waiting')),
+          h('span', { className: 'pluribus-dock-text' }, task.instruction || t('task.unnamed')),
+          task.toDeviceId ? h('span', { className: 'pluribus-muted' }, task.toDeviceId) : null,
+        ))
       }
 
-      if (!roomId && !loading) {
-        return h('div', { className: 'pluribus-root' },
-          h('style', null, css),
-          h('div', { className: 'pluribus-empty' },
-            h('div', { style: { fontWeight: 600, fontSize: '15px' } }, t('empty.title')),
-            h('div', null, t('empty.hint')),
-            panel === 'new' ? renderNewRoomPanel() : h('button', { className: 'pluribus-btn primary', onClick: openNew }, t('empty.create')),
-            state.rooms.length > 0 ? h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center' } },
-              state.rooms.map(r => h('button', { key: r.id, className: 'pluribus-btn', onClick: async () => {
-                try { await call(ctx, 'room.join', { sessionId, roomId: r.id }); await load(); setRoomId(r.id) } catch (e) { setError(String(e?.message || e)) }
-              } }, `${t('empty.pickRoom')}: ${r.title}`)),
-            ) : null,
-            error ? h('div', { className: 'pluribus-muted' }, error) : null,
-          ),
-        )
-      }
-
-      return h('div', { className: 'pluribus-root' },
+      return h('div', { className: 'pluribus-dock', role: 'region', 'aria-label': t('dock.title') },
         h('style', null, css),
-        h('div', { className: 'pluribus-top' },
-          h('div', { className: 'pluribus-title' }, room ? room.title : t('view.pluribus')),
-          h('select', {
-            className: 'pluribus-select', value: roomId || '', onChange: e => setRoomId(e.target.value || null),
-            title: t('room.switch'), 'aria-label': t('room.switch'),
-          }, state.rooms.map(r => {
-            const n = roomId === r.id ? 0 : (unread[r.id] || 0)
-            return h('option', { key: r.id, value: r.id }, n > 0 ? `${r.title} · ${t('room.unread', { count: n })}` : r.title)
-          })),
-          !boundHere && room ? h('button', { className: 'pluribus-btn sm primary', onClick: join, disabled: busy }, t('header.join')) : null,
-          boundHere ? h('span', { className: 'pluribus-tag done' }, t('room.bound')) : null,
-          state.binding ? h('button', { className: 'pluribus-btn sm', onClick: unbind, disabled: busy, title: t('menu.unbind') }, t('room.unbind')) : null,
-          h('button', { className: 'pluribus-btn sm', onClick: () => (panel === 'new' ? setPanel(null) : openNew()), title: t('room.manage.new') }, t('room.manage.new')),
-          room ? h('button', { className: 'pluribus-btn sm', onClick: () => (panel === 'rename' ? setPanel(null) : openRename()), title: t('room.manage.rename') }, t('room.manage.rename')) : null,
-          room ? h('button', { className: 'pluribus-btn sm', onClick: () => (panel === 'invite' ? setPanel(null) : openInvite()), title: t('room.manage.invite') }, t('room.manage.invite')) : null,
-          error ? h('span', { className: 'pluribus-muted' }, error) : null,
-        ),
-        renderPanel(),
-        h('div', { className: 'pluribus-body' },
-          h('div', { className: 'pluribus-main' },
-            h('div', { className: 'pluribus-list', ref: listRef },
-              sortedMessages.length === 0 ? h('div', { className: 'pluribus-empty' }, t('message.empty')) : null,
-              sortedMessages.map(msg => {
-                const self = msg.sender?.deviceId === state.status?.deviceId
-                const system = msg.kind === 'system'
-                const agent = msg.sender?.kind === 'agent'
-                return h('div', { key: msg.id, className: `pluribus-msg ${self ? 'self' : ''} ${system ? 'system' : ''} ${agent ? 'agent' : ''}` },
-                  h('div', { className: 'pluribus-meta' },
-                    h('span', null, msg.sender?.name || msg.sender?.deviceId || '?'),
-                    msg.sender?.kind === 'agent' ? h('span', { className: 'pluribus-tag' }, t('message.agent')) : null,
-                    msg.kind === 'snapshot' ? h('span', { className: 'pluribus-tag' }, t('message.snapshot')) : null,
-                    msg.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
-                    msg.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
-                    h('span', null, timeLabel(msg.time)),
-                  ),
-                  h('div', { className: 'pluribus-bubble' }, msg.text || ''),
-                )
-              }),
-              tasks.map(task => h(TaskCard, {
-                key: task.id, task, t,
-                canAct: taskIsLocal(task, state.status?.deviceId),
-                onConfirm: id => act('task.confirm', { taskId: id }),
-                onDeny: id => act('task.deny', { taskId: id }),
-                onCancel: id => act('task.cancel', { taskId: id }),
-              })),
-            ),
-            room ? h('div', { className: 'pluribus-composer' },
-              h('textarea', {
-                className: 'pluribus-textarea', value: text, placeholder: t('input.placeholder'),
-                onChange: e => setText(e.target.value),
-                onKeyDown: e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } },
-              }),
-              h('button', { className: 'pluribus-btn primary', disabled: !text.trim(), onClick: send }, t('input.send')),
-            ) : null,
-          ),
-          h('div', { className: 'pluribus-side' },
-            h('div', null,
-              h('div', { className: 'pluribus-section-title' }, `${t('room.members')} · ${t('room.online')}`),
-              state.peers.map(p => h('div', { key: p.deviceId, className: 'pluribus-row' },
-                h('span', { className: 'pluribus-dot on' }),
-                h('span', null, p.name || p.deviceId),
-                busyMap[p.deviceId] ? h('span', { className: 'pluribus-tag running' }, t('task.status.running')) : null,
-                p.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
-                p.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
-                p.transport && p.transport !== 'lan' && p.transport !== 'relay' ? h('span', { className: 'pluribus-tag' }, t('transport.unknown')) : null,
-                p.deviceId === state.status?.deviceId ? h('span', { className: 'pluribus-tag' }, t('message.self')) : null,
-              )),
-              (room?.members || []).filter(m => m.deviceId !== state.status?.deviceId && !state.peers.some(p => p.deviceId === m.deviceId))
-                .map(m => h('div', { key: m.deviceId, className: 'pluribus-row' },
-                  h('span', { className: 'pluribus-dot' }),
-                  h('span', null, m.name || m.deviceId),
-                  h('span', { className: 'pluribus-tag' }, t('room.offline')),
-                  m.lastTransport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
-                  m.lastTransport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
-                )),
-              busyMap[state.status?.deviceId] ? h('div', { key: '__self-busy', className: 'pluribus-row' },
-                h('span', { className: 'pluribus-dot on' }),
-                h('span', null, state.status?.deviceName || t('transport.self')),
-                h('span', { className: 'pluribus-tag running' }, t('task.status.running')),
-              ) : null,
-              state.peers.length === 0 && !(room?.members || []).length ? h('div', { className: 'pluribus-muted' }, t('status.peers') + ': 0') : null,
-            ),
-            h('div', null,
-              h('div', { className: 'pluribus-section-title' }, t('lan.title')),
-              lanLabels.length > 0
-                ? lanLabels.map(label => h('div', { key: label, className: 'pluribus-row pluribus-lan-addr' },
-                  h('code', { className: 'pluribus-code', title: t('lan.hint') }, label)))
-                : h('div', { className: 'pluribus-muted' }, state.status?.lanReady ? t('lan.none') : t('lan.notReady')),
-              h('div', { className: 'pluribus-row' },
-                h('span', { className: `pluribus-dot ${state.status?.lanReady ? 'on' : ''}` }),
-                h('span', null, `${t('lan.status')}: ${state.status?.lanReady ? t('lan.ready') : t('lan.notReady')}`),
-              ),
-              state.status?.lanError ? h('div', { className: 'pluribus-muted pluribus-lan-error', role: 'status' },
-                `${t('lan.error')}: ${state.status.lanError.code || ''} ${state.status.lanError.message || ''}`.trim()) : null,
-              h('div', { className: 'pluribus-muted' }, t('lan.hint')),
-              h(LanPairBox, { ctx, t, status: state.status }),
-            ),
-            h('div', null,
-              h('div', { className: 'pluribus-section-title' }, t('settings.title')),
-              h('div', { className: 'pluribus-row' }, t('settings.name')),
-              h('input', {
-                className: 'pluribus-textarea', style: { minHeight: '28px', padding: '4px 8px' },
-                value: state.status?.deviceName || '',
-                onChange: e => setState(prev => ({ ...prev, status: { ...prev.status, deviceName: e.target.value } })),
-                onBlur: e => act('device.updateCard', { name: e.target.value }),
-              }),
-              h('div', { className: 'pluribus-row' }, t('settings.policy')),
-              h('select', {
-                className: 'pluribus-select', style: { maxWidth: '100%' },
-                value: state.status?.settings?.dispatchPolicy || 'confirm',
-                'aria-label': t('settings.policy'),
-                onChange: e => act('settings.set', { dispatchPolicy: e.target.value }),
-              },
-                ['confirm', 'auto', 'off'].map(v => h('option', { key: v, value: v }, t(`settings.policy.${v}`))),
-              ),
-              h('div', { className: 'pluribus-muted' }, t('settings.policy.hint')),
-              h('div', { className: 'pluribus-row' },
-                h('button', {
-                  type: 'button', role: 'switch', 'aria-checked': Boolean(state.status?.settings?.passiveMerge),
-                  className: 'pluribus-switch' + (state.status?.settings?.passiveMerge ? ' on' : ''),
-                  'aria-label': t('settings.passive'),
-                  onClick: () => act('settings.set', { passiveMerge: !state.status?.settings?.passiveMerge }),
-                }, h('span', { className: 'pluribus-switch-knob' })),
-                h('span', null, t('settings.passive')),
-              ),
-              h('div', { className: 'pluribus-muted' }, t('settings.passive.hint')),
-              h('div', { className: 'pluribus-row' }, t('settings.limit')),
-              h('input', {
-                className: 'pluribus-input', type: 'number', min: 1, max: 200, step: 1,
-                value: state.status?.settings?.mergeLimit ?? 20,
-                'aria-label': t('settings.limit'),
-                onChange: e => {
-                  const n = Number(e.target.value)
-                  if (Number.isFinite(n) && n >= 1 && n <= 200) act('settings.set', { mergeLimit: n })
-                },
-              }),
-              h('div', { className: 'pluribus-muted' }, t('settings.limit.hint')),
-              h('div', { className: 'pluribus-row' },
-                h('span', { className: `pluribus-dot ${state.status?.relayReady ? 'on' : ''}` }),
-                h('span', null, `${t('settings.relay')}: ${state.status?.relayReady ? t('settings.relayReady') : t('settings.relayDown')}`),
-              ),
-              h('div', { className: 'pluribus-muted' }, `${state.status?.deviceId || ''}`),
-            ),
-          ),
-        ),
+        rows,
+        error ? h('div', { className: 'pluribus-dock-error', role: 'alert' }, error) : null,
       )
     }
 
-    /** LAN pairing: show a one-time code and dial a peer address + code. */
-    function LanPairBox({ ctx, t, status }) {
+    /** shell.overlay — global pairing request dialog (root scope, any page). */
+    function PairRequestOverlay(props) {
+      const { t, ctx } = props
+      const [state, setState] = useState({ pendingInvites: [] })
+      const [dismissed, setDismissed] = useState([])
       const [code, setCode] = useState('')
-      const [addr, setAddr] = useState('')
-      const [msg, setMsg] = useState('')
+      const [localCode, setLocalCode] = useState('')
+      const [error, setError] = useState('')
       const [busy, setBusy] = useState(false)
+      const currentRef = useRef(null)
 
-      const gen = useCallback(async () => {
-        if (busy) return
-        setBusy(true)
+      const load = useCallback(async () => {
+        try {
+          const snap = await call(ctx, 'events.poll', {})
+          setState(prev => applyPanelSnapshot(prev, snap))
+        } catch { /* keep previous */ }
+      }, [ctx])
+
+      useEffect(() => {
+        let alive = true
+        let timer = null
+        const tick = async () => {
+          if (!alive) return
+          await load()
+          if (alive) timer = setTimeout(tick, 2000)
+        }
+        tick()
+        return () => { alive = false; clearTimeout(timer) }
+      }, [load])
+
+      const invites = Array.isArray(state.pendingInvites) ? state.pendingInvites : []
+      const invite = invites.find(i => i && i.inviteId && !dismissed.includes(i.inviteId)) || null
+      const inviteId = invite?.inviteId || ''
+      currentRef.current = invite
+
+      const genLocalCode = useCallback(async () => {
         try {
           const r = await call(ctx, 'lan.pairCode', {})
-          setCode(String(r?.code || ''))
-          setMsg('')
-        } catch (e) { setMsg(`${t('error')}: ${e?.message || e}`) }
-        finally { setBusy(false) }
-      }, [busy, ctx, t])
+          setLocalCode(String(r?.code || ''))
+          setError('')
+        } catch (e) { setError(e?.message || String(e)) }
+      }, [ctx])
 
-      const connect = useCallback(async () => {
-        const raw = addr.trim()
-        const i = raw.lastIndexOf(':')
-        const host = i > 0 ? raw.slice(0, i) : raw
-        const port = i > 0 ? Number(raw.slice(i + 1)) : NaN
-        if (!host || !Number.isFinite(port)) { setMsg(t('lan.pair.bad')); return }
-        if (busy) return
+      // New invite shown → reset the form and generate our own one-time code.
+      useEffect(() => {
+        if (!inviteId) return
+        setCode('')
+        setError('')
+        let alive = true
+        call(ctx, 'lan.pairCode', {}).then(r => { if (alive) setLocalCode(String(r?.code || '')) }).catch(() => { if (alive) setLocalCode('') })
+        return () => { alive = false }
+      }, [inviteId, ctx])
+
+      const respond = useCallback(async (accept) => {
+        const inv = currentRef.current
+        if (!inv || busy) return
+        if (accept && !code.trim()) { setError(t('pair.request.codeRequired')); return }
         setBusy(true)
         try {
-          await call(ctx, 'lan.pair', { host, port, code: code.trim() })
-          setMsg('')
-        } catch (e) { setMsg(`${t('error')}: ${e?.message || e}`) }
-        finally { setBusy(false) }
-      }, [addr, code, busy, ctx, t])
-
-      if (!status?.lanReady) return null
-      return h('div', { className: 'pluribus-pair' },
-        h('div', { className: 'pluribus-section-title' }, t('lan.pair.title')),
-        h('div', { className: 'pluribus-row' },
-          h('button', { type: 'button', className: 'pluribus-btn sm', onClick: gen, disabled: busy }, t('lan.pair.new')),
-          code ? h('code', { className: 'pluribus-code pluribus-pair-code', title: t('lan.pair.codeReady') }, code) : null,
-        ),
-        code ? h('div', { className: 'pluribus-muted' }, t('lan.pair.codeReady')) : null,
-        code ? h('div', { className: 'pluribus-muted' }, t('lan.pair.expires', { minutes: Math.max(1, Math.ceil(Number(status?.lanPairExpiresIn || 600) / 60)) })) : null,
-        h('div', { className: 'pluribus-row' },
-          h('input', {
-            className: 'pluribus-input', value: addr, placeholder: t('lan.pair.addr'), 'aria-label': t('lan.pair.addr'),
-            onChange: e => setAddr(e.target.value),
-            onKeyDown: e => { if (e.key === 'Enter') connect() },
-          }),
-          h('button', { type: 'button', className: 'pluribus-btn sm', onClick: connect, disabled: busy || !addr.trim() }, t('lan.pair.connect')),
-        ),
-        h('div', { className: 'pluribus-muted' }, msg || t('lan.pair.hint')),
-      )
-    }
-
-    function JoinButton(props) {
-      const { sessionId, t, ctx } = props
-      const [state, setState] = useState('idle') // 'idle' | 'busy'
-      const [binding, setBinding] = useState(null)
-      const [rooms, setRooms] = useState([])
-      const [open, setOpen] = useState(false)
-      const [error, setError] = useState('')
-
-      const refresh = useCallback(async (withRooms = true) => {
-        try {
-          const nextBinding = await call(ctx, 'binding.get', { sessionId })
-          setBinding(prev => (sameBinding(prev, nextBinding) ? prev : (nextBinding || null)))
-          if (withRooms) {
-            const nextRooms = await call(ctx, 'rooms.list', {})
-            if (Array.isArray(nextRooms)) setRooms(prev => (JSON.stringify(prev) === JSON.stringify(nextRooms) ? prev : nextRooms))
+          const res = await call(ctx, 'pair.respond', { inviteId: inv.inviteId, code: accept ? code.trim() : '', accept: Boolean(accept) })
+          if (res && res.ok === false) {
+            setError(res.error || t('pair.request.failed'))
+            return
           }
-        } catch { /* header stays usable; the menu retries on open */ }
-      }, [sessionId])
+          setError('')
+          setDismissed(prev => (prev.includes(inv.inviteId) ? prev : [...prev, inv.inviteId]))
+          setState(prev => ({ ...prev, pendingInvites: (prev.pendingInvites || []).filter(x => x && x.inviteId !== inv.inviteId) }))
+          await load()
+        } catch (e) {
+          setError(e?.message || String(e))
+        } finally { setBusy(false) }
+      }, [busy, code, ctx, load, t])
 
-      useEffect(() => {
-        let alive = true
-        const tick = async (withRooms) => { if (alive) await refresh(withRooms) }
-        tick(true)
-        const timer = setInterval(() => { tick(false) }, 3000)
-        return () => { alive = false; clearInterval(timer) }
-      }, [refresh])
+      if (!invite) return null
 
-      const toggleMenu = useCallback(async () => {
-        if (state === 'busy') return
-        if (open) { setOpen(false); return }
-        setOpen(true)
-        setError('')
-        await refresh(true)
-      }, [open, state, refresh])
-
-      const bindTo = useCallback(async (roomId) => {
-        if (state === 'busy') return
-        setState('busy')
-        setError('')
-        try {
-          await call(ctx, 'room.join', roomId ? { sessionId, roomId } : { sessionId })
-          await refresh()
-          setOpen(false)
-        } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
-        finally { setState('idle') }
-      }, [state, sessionId, refresh, t])
-
-      const unbind = useCallback(async () => {
-        if (state === 'busy') return
-        setState('busy')
-        setError('')
-        try {
-          await call(ctx, 'room.leave', { sessionId })
-          await refresh()
-          setOpen(false)
-        } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
-        finally { setState('idle') }
-      }, [state, sessionId, refresh, t])
-
-      const joined = Boolean(binding)
-      const currentRoom = binding ? rooms.find(r => r.id === binding.roomId) : null
-      const items = joinMenuItems(rooms, binding?.roomId)
-      const label = joined
-        ? (currentRoom?.title ? `${t('header.joined')} · ${currentRoom.title}` : t('header.joined'))
-        : (state === 'busy' ? '…' : t('header.join'))
-
-      return h('div', {
-        className: 'pluribus-pop',
-        onKeyDown: e => { if (e.key === 'Escape') { setOpen(false); e.stopPropagation?.() } },
-      },
-        // The session header renders this utility in isolation (no Pluribus tab/page
-        // is mounted), so its styles must travel with the component itself.
+      const from = invite.from || {}
+      const eps = inviteEndpoints(invite)
+      return h('div', { className: 'pluribus-pair-backdrop' },
         h('style', null, css),
-        h('button', {
-          className: 'pluribus-header-btn', type: 'button', onClick: toggleMenu, title: t('header.join'),
-          disabled: state === 'busy', 'aria-haspopup': 'menu', 'aria-expanded': open, 'aria-busy': state === 'busy',
-        },
-          h('span', { className: 'pluribus-header-btn-label' }, label),
-          h('svg', {
-            className: 'pluribus-header-caret', width: 10, height: 10, viewBox: '0 0 10 10', fill: 'none',
-            xmlns: 'http://www.w3.org/2000/svg', 'aria-hidden': 'true', focusable: 'false',
-          }, h('path', { d: 'M2.2 4 5 6.8 7.8 4', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round', strokeLinejoin: 'round' })),
+        h('div', { className: 'pluribus-pair-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('pair.request.title') },
+          h('div', { className: 'pluribus-pair-title' }, t('pair.request.title')),
+          h('div', { className: 'pluribus-pair-from' },
+            h('div', { className: 'pluribus-pair-name' }, from.name || from.deviceId || '?'),
+            from.platform ? h('div', { className: 'pluribus-muted' }, from.platform) : null,
+            eps.length ? h('div', { className: 'pluribus-muted' }, eps.join(' · ')) : null,
+            invite.expiresAt ? h('div', { className: 'pluribus-muted' }, t('pair.request.expires', { time: stampLabel(invite.expiresAt) })) : null,
+          ),
+          h('div', { className: 'pluribus-field' },
+            h('span', { className: 'pluribus-label' }, t('pair.request.localCode')),
+            h('div', { className: 'pluribus-pair-localcode' },
+              localCode ? h('code', { className: 'pluribus-code pluribus-pair-code' }, localCode) : h('span', { className: 'pluribus-muted' }, t('pair.request.localCode.hint')),
+              h('button', { type: 'button', className: 'pluribus-btn sm', onClick: genLocalCode }, t('pair.request.newCode')),
+            ),
+            h('div', { className: 'pluribus-muted' }, t('pair.request.localCode.hint')),
+          ),
+          h('label', { className: 'pluribus-field' },
+            h('span', { className: 'pluribus-label' }, t('pair.request.otherCode')),
+            h('input', {
+              className: 'pluribus-input pluribus-pair-code-input', value: code,
+              placeholder: t('pair.request.otherCode.placeholder'), 'aria-label': t('pair.request.otherCode'), autoFocus: true,
+              onChange: e => setCode(e.target.value),
+              onKeyDown: e => { if (e.key === 'Enter') respond(true) },
+            }),
+          ),
+          error ? h('div', { className: 'pluribus-pair-error', role: 'alert' }, error) : null,
+          h('div', { className: 'pluribus-pair-actions' },
+            h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: busy || !code.trim(), onClick: () => respond(true) }, busy ? '…' : t('pair.request.accept')),
+            h('button', { type: 'button', className: 'pluribus-btn sm', disabled: busy, onClick: () => respond(false) }, t('pair.request.reject')),
+          ),
+          invites.length > 1 ? h('div', { className: 'pluribus-muted' }, t('pair.request.more', { count: invites.length - 1 })) : null,
         ),
-        open ? h('div', { className: 'pluribus-backdrop', 'aria-hidden': 'true', onClick: () => setOpen(false) }) : null,
-        open ? h('div', { className: 'pluribus-menu', role: 'menu', 'aria-label': t('menu.rooms') },
-          h('div', { className: 'pluribus-menu-title' }, t('menu.rooms')),
-          items.length > 0
-            ? items.map(item => h('button', {
-              key: item.id, type: 'button', role: 'menuitemradio', 'aria-checked': item.current,
-              className: `pluribus-menu-item${item.current ? ' active' : ''}`,
-              onClick: () => bindTo(item.id),
-            },
-              h('span', { className: 'pluribus-menu-item-title' }, item.title),
-              item.current ? h('span', { className: 'pluribus-menu-check', 'aria-hidden': 'true' }, '✓') : null,
-            ))
-            : h('div', { className: 'pluribus-menu-empty pluribus-muted' }, t('menu.noRooms')),
-          h('div', { className: 'pluribus-menu-sep' }),
-          h('button', { key: '__new', type: 'button', role: 'menuitem', className: 'pluribus-menu-item', onClick: () => bindTo(null) }, t('menu.newRoom')),
-          joined ? h('button', { key: '__unbind', type: 'button', role: 'menuitem', className: 'pluribus-menu-item', onClick: unbind }, t('menu.unbind')) : null,
-          error ? h('div', { className: 'pluribus-menu-empty pluribus-muted' }, error) : null,
-        ) : null,
       )
     }
 
-    // ================================================================ global panel (sidebar.panellist + main)
+    // ================================================================ management page (main key "pluribus")
 
     /** Sidebar entry glyph: two linked device outlines, drawn inline so no icon package is needed. */
     function PluribusPanelIcon({ size }) {
@@ -1217,28 +1499,56 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
     }
 
     /**
-     * Root-scoped overview page (main key `pluribus`, opened from the sidebar row).
-     * Read-only except task actions: devices, relay/LAN state, rooms with last
-     * message preview + unread, and confirm/deny/cancel on local tasks.
+     * Root-scoped management page — the ONLY management entry.
+     * 本机 (name draft + settings) / 配对 (discovery, code, manual, invites) /
+     * 设备 (online, transport, unpair) / 分组 (CRUD + member checkboxes) /
+     * 房间 (new, rename, goal, delete, invite, kick, open bound session) / 任务.
+     * Edit drafts are separate React state and are NEVER written by a poll.
      */
     function PluribusPanel(props) {
       const { t, ctx } = props
-      const [state, setState] = useState({ status: null, rooms: [], peers: [], tasks: [], bindings: {}, previews: {} })
+      const [state, setState] = useState({
+        status: null, rooms: [], peers: [], tasks: [], bindings: {}, groups: [],
+        discovered: [], pendingInvites: [], blocked: [], reads: {}, previews: {},
+      })
       const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
       const [loading, setLoading] = useState(true)
-      const [busy, setBusy] = useState(false)
+      const [busy, setBusy] = useState('')
       const [refreshing, setRefreshing] = useState(false)
+      const [nameDraft, setNameDraft] = useState(null)
+      const [limitDraft, setLimitDraft] = useState(null)
+      const [whitelistDraft, setWhitelistDraft] = useState(null)
+      const [groupDrafts, setGroupDrafts] = useState({})
+      const [newGroup, setNewGroup] = useState({ name: '', members: [] })
+      const [roomDrafts, setRoomDrafts] = useState({})
+      const [newRoom, setNewRoom] = useState({ title: '', goal: '', members: [] })
+      const [armed, setArmed] = useState({})
+      const [pairCode, setPairCode] = useState('')
+      const [pairAddr, setPairAddr] = useState('')
+      const [pairCodeInput, setPairCodeInput] = useState('')
+      const [inviteDrafts, setInviteDrafts] = useState({})
       const [, bumpSeen] = useState(0)
-      const seenRef = useRef({})          // roomId -> lastSeq the user has seen
-      const previewSeqRef = useRef({})    // roomId -> lastSeq whose preview has been fetched
-      const previewsRef = useRef({})      // roomId -> { seq, message }
+      const seenRef = useRef({})
+      const previewSeqRef = useRef({})
+      const previewsRef = useRef({})
 
       const load = useCallback(async () => {
         try {
           const snap = await call(ctx, 'events.poll', {})
-          const next = applyPanelSnapshot(null, snap)
+          // discovery.list / pair.invites are the dedicated reads (contract); the
+          // poll snapshot also carries them, so a missing RPC degrades gracefully.
+          const extra = await Promise.all([
+            call(ctx, 'discovery.list', {}).catch(() => null),
+            call(ctx, 'pair.invites', {}).catch(() => null),
+          ])
+          const merged = {
+            ...snap,
+            discovered: Array.isArray(extra[0]) ? extra[0] : snap.discovered,
+            pendingInvites: Array.isArray(extra[1]) ? extra[1] : snap.pendingInvites,
+          }
+          const next = applyPanelSnapshot(null, merged)
           seenRef.current = seedSeenFromReads(seenRef.current, next.rooms, snap.reads)
-          // Fetch a one-line preview only when a room's lastSeq moved (or it is new).
           const jobs = []
           for (const r of next.rooms) {
             if (!r || !r.id) continue
@@ -1251,23 +1561,24 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
             }).catch(() => { /* preview is optional; the room row still renders */ }))
           }
           if (jobs.length > 0) await Promise.all(jobs)
-          setState(prev => ({ ...applyPanelSnapshot(prev, snap), previews: { ...previewsRef.current } }))
+          setState(prev => ({ ...applyPanelSnapshot(prev, merged), previews: { ...previewsRef.current } }))
           setError('')
         } catch (e) {
           setError(`${t('error')}: ${e?.message || e}`)
         } finally {
           setLoading(false)
         }
-      }, [t])
+      }, [ctx, t])
 
       useEffect(() => {
         let alive = true
+        let timer = null
         const tick = async () => {
           if (!alive) return
           await load()
           if (alive) timer = setTimeout(tick, 2000)
         }
-        let timer = setTimeout(tick, 0)
+        timer = setTimeout(tick, 0)
         return () => { alive = false; clearTimeout(timer) }
       }, [load])
 
@@ -1277,113 +1588,565 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         try { await load() } finally { setRefreshing(false) }
       }, [refreshing, load])
 
-      const act = useCallback(async (method, payload) => {
-        if (busy) return
-        setBusy(true)
-        try { await call(ctx, method, payload); await load() }
-        catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
-        finally { setBusy(false) }
-      }, [busy, load, t])
+      const status = state.status
+      const selfId = status?.deviceId
+      const settings = status?.settings || {}
+      const lanLabels = lanEndpointLabels(status)
+      const peers = state.peers || []
+      const unread = unreadCounts(state.rooms, seenRef.current)
+      const open = openSessionAction(ctx)
 
-      const markRead = useCallback((room) => {
+      // ---- one-time initialisation of drafts from the first snapshot only.
+      // Later polls never touch them (2.1: applySnapshot/applyPanelSnapshot must
+      // not overwrite the rename draft).
+      useEffect(() => {
+        if (nameDraft === null && status && typeof status.deviceName === 'string') setNameDraft(status.deviceName)
+      }, [status, nameDraft])
+      useEffect(() => {
+        if (limitDraft === null && status?.settings) setLimitDraft(String(status.settings.mergeLimit ?? 20))
+      }, [status, limitDraft])
+      useEffect(() => {
+        if (whitelistDraft === null && status?.settings) {
+          const wl = status.settings.commandWhitelist
+          setWhitelistDraft(Array.isArray(wl) ? wl.join(', ') : '')
+        }
+      }, [status, whitelistDraft])
+      useEffect(() => {
+        setGroupDrafts(prev => {
+          let changed = false
+          const next = { ...prev }
+          for (const g of state.groups || []) {
+            if (!g || !g.id || next[g.id]) continue
+            next[g.id] = { name: g.name || '', members: Array.isArray(g.memberDeviceIds) ? [...g.memberDeviceIds] : [] }
+            changed = true
+          }
+          for (const id of Object.keys(next)) {
+            if (!(state.groups || []).some(g => g && g.id === id)) { delete next[id]; changed = true }
+          }
+          return changed ? next : prev
+        })
+      }, [state.groups])
+      useEffect(() => {
+        setRoomDrafts(prev => {
+          let changed = false
+          const next = { ...prev }
+          for (const r of state.rooms || []) {
+            if (!r || !r.id || next[r.id]) continue
+            next[r.id] = { title: r.title || '', goal: r.goal || '', invite: [] }
+            changed = true
+          }
+          for (const id of Object.keys(next)) {
+            if (!(state.rooms || []).some(r => r && r.id === id)) { delete next[id]; changed = true }
+          }
+          return changed ? next : prev
+        })
+      }, [state.rooms])
+
+      const groupDraftOf = (g) => groupDrafts[g.id] || { name: g.name || '', members: [...(g.memberDeviceIds || [])] }
+      const setGroupDraft = (g, patch) => setGroupDrafts(prev => ({ ...prev, [g.id]: { ...(prev[g.id] || { name: g.name || '', members: [...(g.memberDeviceIds || [])] }), ...patch } }))
+      const roomDraftOf = (r) => roomDrafts[r.id] || { title: r.title || '', goal: r.goal || '', invite: [] }
+      const setRoomDraft = (r, patch) => setRoomDrafts(prev => ({ ...prev, [r.id]: { ...(prev[r.id] || { title: r.title || '', goal: r.goal || '', invite: [] }), ...patch } }))
+
+      const deviceChoices = () => {
+        const out = []
+        if (selfId) out.push({ deviceId: selfId, name: status?.deviceName || selfId, self: true })
+        for (const p of peers) {
+          if (p && p.deviceId && p.deviceId !== selfId) out.push({ deviceId: p.deviceId, name: p.name || p.deviceId, self: false, transport: p.transport || '', online: p.online !== false })
+        }
+        return out
+      }
+
+      const disarm = (key) => setArmed(prev => { const n = { ...prev }; delete n[key]; return n })
+      const arm = (key) => setArmed(prev => ({ ...prev, [key]: true }))
+
+      /** Two-step confirmation for destructive actions (delete room / kick / unpair). */
+      const confirmButton = (key, label, confirmLabel, onConfirm) => {
+        if (!armed[key]) {
+          return h('button', {
+            type: 'button', className: 'pluribus-btn sm',
+            disabled: Boolean(busy),
+            onClick: () => arm(key),
+          }, label)
+        }
+        return h('span', { className: 'pluribus-confirm' },
+          h('button', {
+            type: 'button', className: 'pluribus-btn sm danger',
+            disabled: Boolean(busy),
+            onClick: () => { disarm(key); onConfirm() },
+          }, confirmLabel || t('confirm.again')),
+          h('button', {
+            type: 'button', className: 'pluribus-btn sm',
+            disabled: Boolean(busy),
+            onClick: () => disarm(key),
+          }, t('confirm.cancel')),
+        )
+      }
+
+      const run = async (key, method, payload) => {
+        if (busy) return undefined
+        setBusy(key)
+        try {
+          const res = await call(ctx, method, payload)
+          setError('')
+          await load()
+          return res
+        } catch (e) {
+          setError(`${t('error')}: ${e?.message || e}`)
+          return undefined
+        } finally { setBusy('') }
+      }
+
+      // ---- actions
+      const saveName = async () => {
+        const name = String(nameDraft ?? '').trim()
+        if (!name || name.includes('@') || name.length > 32) { setError(t('admin.nameInvalid')); return }
+        const res = await run('name', 'device.updateCard', { name })
+        if (res !== undefined) setNotice(t('admin.saved'))
+      }
+      const setSetting = (patch) => run('settings', 'settings.set', patch)
+      const saveLimit = async () => {
+        const n = Number(limitDraft)
+        if (!Number.isFinite(n) || n < 1 || n > 200) return
+        await setSetting({ mergeLimit: Math.trunc(n) })
+      }
+      const saveWhitelist = async () => {
+        const list = String(whitelistDraft || '').split(/,\s*/).map(s => s.trim().replace(/^\//, '')).filter(Boolean)
+        await setSetting({ commandWhitelist: list })
+      }
+      const inviteDiscovered = async (d) => {
+        const res = await run('invite:' + d.deviceId, 'pair.invite', { deviceId: d.deviceId })
+        if (res !== undefined) setNotice(t('pair.invite.sent', { name: d.name || d.deviceId }))
+      }
+      const genPairCode = async () => {
+        if (busy) return
+        setBusy('pair-code')
+        try {
+          const r = await call(ctx, 'lan.pairCode', {})
+          setPairCode(String(r?.code || ''))
+          setError('')
+        } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
+        finally { setBusy('') }
+      }
+      const pairManual = async () => {
+        const raw = pairAddr.trim()
+        const i = raw.lastIndexOf(':')
+        const host = i > 0 ? raw.slice(0, i) : raw
+        const port = i > 0 ? Number(raw.slice(i + 1)) : NaN
+        if (!host || !Number.isFinite(port)) { setError(t('lan.pair.bad')); return }
+        if (busy) return
+        setBusy('pair-manual')
+        try {
+          const res = await call(ctx, 'lan.pair', { host, port, code: pairCodeInput.trim() })
+          if (res === true) { setError(''); setNotice(t('lan.pair.ok')) } else setError(t('lan.pair.failed'))
+          await load()
+        } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
+        finally { setBusy('') }
+      }
+      const respondInvite = async (inviteId, accept) => {
+        if (busy) return
+        const draft = inviteDrafts[inviteId] || {}
+        if (accept && !String(draft.code || '').trim()) {
+          setInviteDrafts(prev => ({ ...prev, [inviteId]: { ...draft, error: t('pair.pending.codeRequired') } }))
+          return
+        }
+        setBusy('invite:' + inviteId)
+        try {
+          const res = await call(ctx, 'pair.respond', { inviteId, code: accept ? String(draft.code || '').trim() : '', accept: Boolean(accept) })
+          if (res && res.ok === false) {
+            setInviteDrafts(prev => ({ ...prev, [inviteId]: { ...draft, error: res.error || t('pair.pending.failed') } }))
+            return
+          }
+          setInviteDrafts(prev => { const n = { ...prev }; delete n[inviteId]; return n })
+          setError('')
+          await load()
+        } catch (e) {
+          setInviteDrafts(prev => ({ ...prev, [inviteId]: { ...draft, error: e?.message || String(e) } }))
+        } finally { setBusy('') }
+      }
+      const removePeer = (deviceId) => run('peer:' + deviceId, 'peer.remove', { deviceId })
+      const createGroup = async () => {
+        const name = String(newGroup.name || '').trim()
+        if (!name) return
+        const res = await run('group-new', 'group.create', { name, memberDeviceIds: newGroup.members || [] })
+        if (res !== undefined) setNewGroup({ name: '', members: [] })
+      }
+      const saveGroup = async (g) => {
+        const draft = groupDraftOf(g)
+        if (!String(draft.name || '').trim()) return
+        await run('group:' + g.id, 'group.update', { groupId: g.id, name: String(draft.name).trim(), memberDeviceIds: draft.members || [] })
+      }
+      const deleteGroup = (g) => run('group-del:' + g.id, 'group.delete', { groupId: g.id })
+      const createRoom = async () => {
+        const title = String(newRoom.title || '').trim()
+        if (!title) return
+        const res = await run('room-new', 'rooms.create', { title, goal: String(newRoom.goal || ''), members: newRoom.members || [] })
+        if (res !== undefined) setNewRoom({ title: '', goal: '', members: [] })
+      }
+      const saveRoom = async (r) => {
+        const draft = roomDraftOf(r)
+        if (!String(draft.title || '').trim()) return
+        await run('room:' + r.id, 'room.rename', { roomId: r.id, title: String(draft.title).trim(), goal: String(draft.goal || '') })
+      }
+      const deleteRoom = (roomId) => run('room-del:' + roomId, 'room.delete', { roomId })
+      const kickMember = (roomId, deviceId) => run('kick:' + roomId + ':' + deviceId, 'room.kick', { roomId, deviceId })
+      const inviteToRoom = async (r) => {
+        const draft = roomDraftOf(r)
+        const ids = draft.invite || []
+        if (!ids.length) return
+        const res = await run('room-invite:' + r.id, 'room.invite', { roomId: r.id, deviceIds: ids })
+        if (res !== undefined) setRoomDraft(r, { invite: [] })
+      }
+      const markRead = (room) => {
         if (!room?.id) return
         seenRef.current = { ...seenRef.current, [room.id]: Number(room.lastSeq || 0) }
         bumpSeen(v => v + 1)
         call(ctx, 'room.read', { roomId: room.id, seq: Number(room.lastSeq || 0) }).catch(() => {})
-      }, [ctx])
-
-      const status = state.status
-      const selfId = status?.deviceId
-      const lanLabels = lanEndpointLabels(status)
-      const unread = unreadCounts(state.rooms, seenRef.current)
-      const groups = panelTaskGroups(state.tasks, 6)
-      const open = openSessionAction(ctx)
+      }
+      const actTask = async (method, taskId) => {
+        if (busy) return
+        setBusy(taskId)
+        try { await call(ctx, method, { taskId }); await load() }
+        catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
+        finally { setBusy('') }
+      }
       const openSession = (sessionId) => {
         if (!open || !sessionId) return
         try { open(sessionId) } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
       }
 
-      const renderDevices = () => h('div', { className: 'pluribus-global-card' },
+      const switchButton = (label, on, onClick) => h('button', {
+        type: 'button', role: 'switch', 'aria-checked': Boolean(on),
+        className: 'pluribus-switch' + (on ? ' on' : ''), 'aria-label': label, onClick,
+      }, h('span', { className: 'pluribus-switch-knob' }))
+
+      // ---- sections
+      const renderLocal = () => h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.local') },
         h('div', { className: 'pluribus-global-cardhead' },
-          h('div', { className: 'pluribus-global-cardtitle' }, t('global.device')),
+          h('div', { className: 'pluribus-global-cardtitle' }, t('admin.section.local')),
+          h('span', { className: 'pluribus-tag' }, status?.deviceName || ''),
+        ),
+        h('div', { className: 'pluribus-admin-grid2' },
+          h('label', { className: 'pluribus-field' },
+            h('span', { className: 'pluribus-label' }, t('settings.name')),
+            h('div', { className: 'pluribus-admin-inline' },
+              h('input', {
+                className: 'pluribus-input pluribus-name-input', value: nameDraft ?? '', maxLength: 32,
+                placeholder: t('settings.namePlaceholder'), 'aria-label': t('settings.name'),
+                onChange: e => setNameDraft(e.target.value),
+                onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); saveName() } },
+              }),
+              h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: Boolean(busy) || !String(nameDraft ?? '').trim(), onClick: saveName }, t('admin.saveName')),
+            ),
+          ),
+          h('div', { className: 'pluribus-field' },
+            h('span', { className: 'pluribus-label' }, t('global.deviceId')),
+            h('code', { className: 'pluribus-code' }, status?.deviceId || '—'),
+          ),
         ),
         h('div', { className: 'pluribus-global-kv' },
-          h('span', { className: 'pluribus-global-key' }, t('settings.name')),
-          h('span', null, status?.deviceName || '—'),
+          h('span', { className: `pluribus-dot ${status?.lanReady ? 'on' : ''}` }),
+          h('span', null, `${t('lan.status')}: ${status?.lanReady ? t('lan.ready') : t('lan.notReady')}`),
+          status?.lanReady ? null : h('span', { className: 'pluribus-muted' }, t('lan.notReady')),
         ),
         h('div', { className: 'pluribus-global-kv' },
-          h('span', { className: 'pluribus-global-key' }, t('global.deviceId')),
-          h('code', { className: 'pluribus-code' }, status?.deviceId || '—'),
+          h('span', { className: 'pluribus-global-key' }, t('lan.title')),
+          lanLabels.length > 0
+            ? h('span', { className: 'pluribus-global-addrs' }, lanLabels.map(label => h('code', { key: label, className: 'pluribus-code pluribus-lan-addr', title: t('lan.hint') }, label)))
+            : h('span', { className: 'pluribus-muted' }, status?.lanReady ? t('lan.none') : t('lan.notReady')),
         ),
+        status?.lanError ? h('div', { className: 'pluribus-muted', role: 'status' },
+          `${t('lan.error')}: ${status.lanError.code || ''} ${status.lanError.message || ''}`.trim()) : null,
+        h('div', { className: 'pluribus-muted pluribus-global-hint' }, t('lan.hint')),
         h('div', { className: 'pluribus-global-kv' },
           h('span', { className: `pluribus-dot ${status?.relayReady ? 'on' : ''}` }),
           h('span', null, `${t('settings.relay')}: ${status?.relayReady ? t('settings.relayReady') : t('settings.relayDown')}`),
           status?.relayUrl ? h('span', { className: 'pluribus-muted' }, status.relayUrl) : null,
         ),
-        h('div', { className: 'pluribus-global-kv' },
-          h('span', { className: `pluribus-dot ${status?.lanReady ? 'on' : ''}` }),
-          h('span', null, `${t('lan.status')}: ${status?.lanReady ? t('lan.ready') : t('lan.notReady')}`),
+        h('div', { className: 'pluribus-global-subhead' }, t('settings.title')),
+        h('div', { className: 'pluribus-admin-grid2' },
+          h('label', { className: 'pluribus-field' },
+            h('span', { className: 'pluribus-label' }, t('settings.policy')),
+            h('select', {
+              className: 'pluribus-select', value: settings.dispatchPolicy || 'auto', 'aria-label': t('settings.policy'),
+              onChange: e => setSetting({ dispatchPolicy: e.target.value }),
+            }, ['auto', 'confirm', 'off'].map(v => h('option', { key: v, value: v }, t(`settings.policy.${v}`)))),
+            h('div', { className: 'pluribus-muted' }, t('settings.policy.hint')),
+          ),
+          h('label', { className: 'pluribus-field' },
+            h('span', { className: 'pluribus-label' }, t('settings.mode')),
+            h('select', {
+              className: 'pluribus-select', value: settings.remoteCommandMode || 'silent', 'aria-label': t('settings.mode'),
+              onChange: e => setSetting({ remoteCommandMode: e.target.value }),
+            }, ['silent', 'logged'].map(v => h('option', { key: v, value: v }, t(`settings.mode.${v}`)))),
+            h('div', { className: 'pluribus-muted' }, t('settings.mode.hint')),
+          ),
         ),
-        status?.lanError ? h('div', { className: 'pluribus-global-kv pluribus-muted', role: 'status' },
-          `${t('lan.error')}: ${status.lanError.code || ''} ${status.lanError.message || ''}`.trim()) : null,
         h('div', { className: 'pluribus-global-kv' },
-          h('span', { className: 'pluribus-global-key' }, t('lan.title')),
-          lanLabels.length > 0
-            ? h('span', { className: 'pluribus-global-addrs' }, lanLabels.map(label => h('code', { key: label, className: 'pluribus-code', title: t('lan.hint') }, label)))
-            : h('span', { className: 'pluribus-muted' }, status?.lanReady ? t('lan.none') : t('lan.notReady')),
+          switchButton(t('settings.syncReplies'), settings.syncAgentReplies !== false, () => setSetting({ syncAgentReplies: settings.syncAgentReplies === false })),
+          h('span', null, t('settings.syncReplies')),
         ),
-        h('div', { className: 'pluribus-muted pluribus-global-hint' }, t('lan.hint')),
-        h('div', { className: 'pluribus-global-subhead' }, `${t('global.devices')} · ${(state.peers || []).length + 1}`),
+        h('div', { className: 'pluribus-muted' }, t('settings.syncReplies.hint')),
+        h('div', { className: 'pluribus-global-kv' },
+          switchButton(t('settings.passive'), settings.passiveMerge, () => setSetting({ passiveMerge: !settings.passiveMerge })),
+          h('span', null, t('settings.passive')),
+        ),
+        h('div', { className: 'pluribus-muted' }, t('settings.passive.hint')),
+        h('div', { className: 'pluribus-field' },
+          h('span', { className: 'pluribus-label' }, t('settings.limit')),
+          h('div', { className: 'pluribus-admin-inline' },
+            h('input', {
+              className: 'pluribus-input', type: 'number', min: 1, max: 200, step: 1, style: { maxWidth: '120px' },
+              value: limitDraft ?? '', 'aria-label': t('settings.limit'),
+              onChange: e => setLimitDraft(e.target.value),
+            }),
+            h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy), onClick: saveLimit }, t('settings.limit.save')),
+          ),
+          h('div', { className: 'pluribus-muted' }, t('settings.limit.hint')),
+        ),
+        h('div', { className: 'pluribus-field' },
+          h('span', { className: 'pluribus-label' }, t('settings.whitelist')),
+          h('div', { className: 'pluribus-admin-inline' },
+            h('input', {
+              className: 'pluribus-input', value: whitelistDraft ?? '', 'aria-label': t('settings.whitelist'),
+              onChange: e => setWhitelistDraft(e.target.value),
+              onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); saveWhitelist() } },
+            }),
+            h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy), onClick: saveWhitelist }, t('settings.whitelist.save')),
+          ),
+          h('div', { className: 'pluribus-muted' }, t('settings.whitelist.hint')),
+        ),
+        (state.blocked || []).length ? h('div', { className: 'pluribus-muted' }, t('devices.blocked', { count: state.blocked.length })) : null,
+      )
+
+      const renderPair = () => h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.pair') },
+        h('div', { className: 'pluribus-global-cardhead' }, h('div', { className: 'pluribus-global-cardtitle' }, t('admin.section.pair'))),
+
+        h('div', { className: 'pluribus-global-subhead' }, t('pair.discovered')),
+        (state.discovered || []).length === 0
+          ? h('div', { className: 'pluribus-global-empty' }, t('pair.discovered.empty'))
+          : (state.discovered || []).map(d => h('div', { key: d.deviceId, className: 'pluribus-admin-item' },
+            h('div', { className: 'pluribus-admin-itemhead' },
+              h('span', { className: 'pluribus-dot on' }),
+              h('span', { className: 'pluribus-global-devicename' }, d.name || d.deviceId),
+              d.platform ? h('span', { className: 'pluribus-tag' }, d.platform) : null,
+              h('span', { className: 'pluribus-muted' }, t('pair.lastSeen', { time: d.lastSeen ? stampLabel(d.lastSeen) : '—' })),
+              h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: Boolean(busy), onClick: () => inviteDiscovered(d) }, t('pair.invite')),
+            ),
+            h('div', { className: 'pluribus-muted' }, inviteEndpoints(d).join(' · ')),
+          )),
+
+        h('div', { className: 'pluribus-global-subhead' }, t('pair.myCode')),
+        h('div', { className: 'pluribus-admin-inline' },
+          h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy), onClick: genPairCode }, t('pair.myCode.generate')),
+          pairCode ? h('code', { className: 'pluribus-code pluribus-pair-code' }, pairCode) : null,
+        ),
+        h('div', { className: 'pluribus-muted' }, t('pair.myCode.hint')),
+
+        h('div', { className: 'pluribus-global-subhead' }, t('pair.manual')),
+        h('div', { className: 'pluribus-admin-inline' },
+          h('input', {
+            className: 'pluribus-input', value: pairAddr, placeholder: t('lan.pair.addr'), 'aria-label': t('lan.pair.addr'),
+            onChange: e => setPairAddr(e.target.value),
+          }),
+          h('input', {
+            className: 'pluribus-input', value: pairCodeInput, placeholder: t('pair.manual.code'), 'aria-label': t('pair.manual.code'),
+            onChange: e => setPairCodeInput(e.target.value),
+            onKeyDown: e => { if (e.key === 'Enter') pairManual() },
+          }),
+          h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy) || !pairAddr.trim() || !pairCodeInput.trim(), onClick: pairManual }, t('lan.pair.connect')),
+        ),
+        h('div', { className: 'pluribus-muted' }, t('lan.pair.hint')),
+
+        h('div', { className: 'pluribus-global-subhead' }, t('pair.pending')),
+        (state.pendingInvites || []).length === 0
+          ? h('div', { className: 'pluribus-global-empty' }, t('pair.pending.empty'))
+          : (state.pendingInvites || []).map(inv => {
+            const draft = inviteDrafts[inv.inviteId] || {}
+            const from = inv.from || {}
+            return h('div', { key: inv.inviteId, className: 'pluribus-admin-item' },
+              h('div', { className: 'pluribus-admin-itemhead' },
+                h('span', { className: 'pluribus-global-devicename' }, from.name || from.deviceId || '?'),
+                inviteEndpoints(inv).length ? h('span', { className: 'pluribus-muted' }, inviteEndpoints(inv).join(' · ')) : null,
+                inv.expiresAt ? h('span', { className: 'pluribus-muted' }, t('pair.pending.expires', { time: stampLabel(inv.expiresAt) })) : null,
+              ),
+              h('div', { className: 'pluribus-admin-inline' },
+                h('input', {
+                  className: 'pluribus-input', value: draft.code || '', placeholder: t('pair.pending.code'), 'aria-label': t('pair.pending.code'),
+                  onChange: e => setInviteDrafts(prev => ({ ...prev, [inv.inviteId]: { ...(prev[inv.inviteId] || {}), code: e.target.value } })),
+                }),
+                h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: Boolean(busy), onClick: () => respondInvite(inv.inviteId, true) }, t('pair.pending.accept')),
+                h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy), onClick: () => respondInvite(inv.inviteId, false) }, t('pair.pending.reject')),
+              ),
+              draft.error ? h('div', { className: 'pluribus-global-error', role: 'alert' }, draft.error) : null,
+            )
+          }),
+      )
+
+      const renderDevices = () => h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.devices') },
+        h('div', { className: 'pluribus-global-cardhead' },
+          h('div', { className: 'pluribus-global-cardtitle' }, t('admin.section.devices'), h('span', { className: 'pluribus-global-count' }, `· ${peers.length + 1}`)),
+        ),
         h('div', { className: 'pluribus-global-device' },
           h('span', { className: 'pluribus-dot on' }),
-          h('span', { className: 'pluribus-global-devicename' }, status?.deviceName || status?.deviceId || '—'),
+          h('span', { className: 'pluribus-global-devicename' }, status?.deviceName || selfId || '—'),
           h('span', { className: 'pluribus-tag' }, t('transport.self')),
+          lanLabels.length ? h('span', { className: 'pluribus-muted' }, lanLabels[0]) : null,
         ),
-        (state.peers || []).map(p => h('div', { key: p.deviceId || p.name, className: 'pluribus-global-device' },
-          h('span', { className: 'pluribus-dot on' }),
+        peers.length === 0 ? h('div', { className: 'pluribus-global-empty' }, t('global.noPeers')) : peers.map(p => h('div', { key: p.deviceId || p.name, className: 'pluribus-global-device' },
+          h('span', { className: 'pluribus-dot' + (p.online !== false ? ' on' : '') }),
           h('span', { className: 'pluribus-global-devicename' }, p.name || p.deviceId || '?'),
           p.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
           p.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
-          p.transport !== 'lan' && p.transport !== 'relay' ? h('span', { className: 'pluribus-tag' }, t('transport.unknown')) : null,
+          p.online === false ? h('span', { className: 'pluribus-tag' }, t('devices.offline')) : null,
+          p.dispatchPolicy ? h('span', { className: 'pluribus-tag' }, t(`settings.policy.${p.dispatchPolicy}`)) : null,
+          deviceEndpoint(p) ? h('span', { className: 'pluribus-muted' }, deviceEndpoint(p)) : null,
+          p.lastSeen ? h('span', { className: 'pluribus-muted' }, stampLabel(p.lastSeen)) : null,
+          confirmButton('peer-remove:' + p.deviceId, t('devices.remove'), t('devices.remove.confirm'), () => removePeer(p.deviceId)),
         )),
-        (state.peers || []).length === 0 ? h('div', { className: 'pluribus-global-empty' }, t('global.noPeers')) : null,
+        (state.blocked || []).length ? h('div', { className: 'pluribus-muted' }, t('devices.blocked', { count: state.blocked.length })) : null,
       )
 
-      const renderRooms = () => h('div', { className: 'pluribus-global-card' },
+      const renderGroups = () => h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.groups') },
         h('div', { className: 'pluribus-global-cardhead' },
-          h('div', { className: 'pluribus-global-cardtitle' }, t('global.rooms'), h('span', { className: 'pluribus-global-count' }, `· ${(state.rooms || []).length}`)),
+          h('div', { className: 'pluribus-global-cardtitle' }, t('admin.section.groups'), h('span', { className: 'pluribus-global-count' }, `· ${(state.groups || []).length}`)),
         ),
-        (state.rooms || []).length === 0
-          ? h('div', { className: 'pluribus-global-empty' }, t('global.noRooms'))
-          : state.rooms.map(r => {
-            const preview = state.previews?.[r.id]?.message || null
-            const n = unread[r.id] || 0
-            const sessionId = boundSessionForRoom(r, state.bindings, selfId)
-            return h('div', { key: r.id, className: 'pluribus-global-room' },
-              h('div', { className: 'pluribus-global-roomhead' },
-                h('span', { className: 'pluribus-global-roomtitle', title: r.title || r.id }, r.title || r.id),
-                n > 0 ? h('span', { className: 'pluribus-tag unread' }, `${n} · ${t('room.unread', { count: n })}`) : null,
-                h('span', { className: 'pluribus-muted' }, t('global.members', { count: (r.members || []).length })),
-              ),
-              r.goal ? h('div', { className: 'pluribus-muted' }, r.goal) : null,
-              h('div', { className: 'pluribus-global-last' },
-                preview
-                  ? h('span', { className: 'pluribus-global-lasttext', title: preview.text || '' }, messagePreview(preview, 72))
-                  : h('span', { className: 'pluribus-muted' }, t('message.empty')),
-                preview?.time ? h('span', { className: 'pluribus-muted' }, stampLabel(preview.time)) : null,
-              ),
-              h('div', { className: 'pluribus-global-roommeta' },
-                h('span', null, t('global.lastSeq', { seq: r.lastSeq ?? 0 })),
-                h('span', null, '·'),
-                sessionId
-                  ? (open
-                    ? h('button', { type: 'button', className: 'pluribus-global-link', onClick: () => openSession(sessionId) }, t('global.open'))
-                    : h('span', { className: 'pluribus-muted' }, sessionId))
-                  : h('span', { className: 'pluribus-muted' }, t('global.unbound')),
-                n > 0 ? h('button', { type: 'button', className: 'pluribus-global-link', onClick: () => markRead(r) }, t('global.markRead')) : null,
-              ),
-            )
-          }),
+        h('div', { className: 'pluribus-admin-item' },
+          h('div', { className: 'pluribus-admin-itemhead' },
+            h('span', { className: 'pluribus-global-devicename' }, t('group.builtin.local')),
+            h('span', { className: 'pluribus-tag' }, t('group.builtin')),
+          ),
+          h('div', { className: 'pluribus-muted' }, t('group.builtin.hint')),
+        ),
+        (state.groups || []).length === 0 ? h('div', { className: 'pluribus-global-empty' }, t('group.empty')) : null,
+        (state.groups || []).map(g => {
+          const draft = groupDraftOf(g)
+          return h('div', { key: g.id, className: 'pluribus-admin-item' },
+            h('div', { className: 'pluribus-admin-inline' },
+              h('input', {
+                key: 'name:' + g.id, className: 'pluribus-input', value: draft.name, 'aria-label': t('group.name'), placeholder: t('group.namePlaceholder'),
+                onChange: e => setGroupDraft(g, { name: e.target.value }),
+              }),
+              h('button', { key: 'save:' + g.id, type: 'button', className: 'pluribus-btn sm primary', disabled: Boolean(busy) || !String(draft.name || '').trim(), onClick: () => saveGroup(g) }, t('group.save')),
+              h('span', { key: 'delwrap:' + g.id }, confirmButton('group-delete:' + g.id, t('group.delete'), t('group.delete.confirm'), () => deleteGroup(g))),
+            ),
+            h('div', { className: 'pluribus-global-subhead' }, t('group.members')),
+            h('div', { className: 'pluribus-checks' }, deviceChoices().map(d => h('label', { key: g.id + ':' + d.deviceId, className: 'pluribus-check' },
+              h('input', {
+                type: 'checkbox', checked: (draft.members || []).includes(d.deviceId),
+                onChange: () => setGroupDraft(g, { members: toggleId(draft.members || [], d.deviceId) }),
+              }),
+              h('span', null, d.name || d.deviceId),
+              d.self ? h('span', { className: 'pluribus-tag' }, t('transport.self')) : null,
+            ))),
+          )
+        }),
+        h('div', { className: 'pluribus-admin-item' },
+          h('div', { className: 'pluribus-global-subhead' }, t('group.new')),
+          h('div', { className: 'pluribus-admin-inline' },
+            h('input', {
+              className: 'pluribus-input', value: newGroup.name, placeholder: t('group.namePlaceholder'), 'aria-label': t('group.new'),
+              onChange: e => setNewGroup(prev => ({ ...prev, name: e.target.value })),
+            }),
+            h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: Boolean(busy) || !String(newGroup.name || '').trim(), onClick: createGroup }, t('group.create')),
+          ),
+          h('div', { className: 'pluribus-checks' }, deviceChoices().map(d => h('label', { key: d.deviceId, className: 'pluribus-check' },
+            h('input', {
+              type: 'checkbox', checked: (newGroup.members || []).includes(d.deviceId),
+              onChange: () => setNewGroup(prev => ({ ...prev, members: toggleId(prev.members || [], d.deviceId) })),
+            }),
+            h('span', null, d.name || d.deviceId),
+          ))),
+        ),
+      )
+
+      const renderRooms = () => h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.rooms') },
+        h('div', { className: 'pluribus-global-cardhead' },
+          h('div', { className: 'pluribus-global-cardtitle' }, t('admin.section.rooms'), h('span', { className: 'pluribus-global-count' }, `· ${(state.rooms || []).length}`)),
+        ),
+        (state.rooms || []).length === 0 ? h('div', { className: 'pluribus-global-empty' }, t('global.noRooms')) : (state.rooms || []).map(r => {
+          const draft = roomDraftOf(r)
+          const preview = state.previews?.[r.id]?.message || null
+          const n = unread[r.id] || 0
+          const bound = boundSessionForRoom(r, state.bindings, selfId)
+          const candidates = inviteCandidates(peers, r, selfId)
+          return h('div', { key: r.id, className: 'pluribus-global-room' },
+            h('div', { className: 'pluribus-global-roomhead' },
+              h('span', { className: 'pluribus-global-roomtitle', title: r.title || r.id }, r.title || r.id),
+              n > 0 ? h('span', { className: 'pluribus-tag unread' }, `${n} · ${t('room.unread', { count: n })}`) : null,
+              h('span', { className: 'pluribus-muted' }, t('global.members', { count: (r.members || []).length })),
+            ),
+            preview ? h('div', { className: 'pluribus-global-last' },
+              h('span', { className: 'pluribus-global-lasttext', title: preview.text || '' }, messagePreview(preview, 72)),
+              preview.time ? h('span', { className: 'pluribus-muted' }, stampLabel(preview.time)) : null,
+            ) : null,
+            h('div', { className: 'pluribus-admin-inline' },
+              h('input', {
+                className: 'pluribus-input', value: draft.title, 'aria-label': t('room.new.title'), placeholder: t('room.new.titlePlaceholder'),
+                onChange: e => setRoomDraft(r, { title: e.target.value }),
+              }),
+              h('input', {
+                className: 'pluribus-input', value: draft.goal, 'aria-label': t('room.new.goal'), placeholder: t('room.new.goalPlaceholder'),
+                onChange: e => setRoomDraft(r, { goal: e.target.value }),
+              }),
+              h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy) || !String(draft.title || '').trim(), onClick: () => saveRoom(r) }, t('room.rename.submit')),
+              confirmButton('room-delete:' + r.id, t('room.delete'), t('room.delete.confirm'), () => deleteRoom(r.id)),
+            ),
+            h('div', { className: 'pluribus-global-subhead' }, `${t('room.members')} · ${(r.members || []).length}`),
+            (r.members || []).map(m => h('div', { key: m.deviceId, className: 'pluribus-global-device' },
+              h('span', { className: 'pluribus-global-devicename' }, m.name || m.deviceId || '?'),
+              m.deviceId === selfId ? h('span', { className: 'pluribus-tag' }, t('transport.self')) : null,
+              m.role === 'owner' ? h('span', { className: 'pluribus-tag' }, t('room.owner')) : null,
+              m.deviceId !== selfId
+                ? confirmButton('room-kick:' + r.id + ':' + m.deviceId, t('room.kick'), t('room.kick.confirm'), () => kickMember(r.id, m.deviceId))
+                : null,
+            )),
+            h('div', { className: 'pluribus-global-subhead' }, t('room.invite.title')),
+            candidates.length === 0
+              ? h('div', { className: 'pluribus-muted' }, t('room.invite.empty'))
+              : h('div', { className: 'pluribus-checks' }, candidates.map(p => h('label', { key: p.deviceId, className: 'pluribus-check' },
+                h('input', {
+                  type: 'checkbox', checked: (draft.invite || []).includes(p.deviceId),
+                  onChange: () => setRoomDraft(r, { invite: toggleId(draft.invite || [], p.deviceId) }),
+                }),
+                h('span', null, p.name || p.deviceId),
+                p.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
+                p.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
+              ))),
+            h('div', { className: 'pluribus-panel-actions' },
+              h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy) || !(draft.invite || []).length, onClick: () => inviteToRoom(r) }, t('room.invite.submit')),
+              bound
+                ? (open
+                  ? h('button', { type: 'button', className: 'pluribus-global-link', onClick: () => openSession(bound) }, t('global.open'))
+                  : h('span', { className: 'pluribus-muted' }, bound))
+                : h('span', { className: 'pluribus-muted' }, t('global.unbound')),
+              n > 0 ? h('button', { type: 'button', className: 'pluribus-global-link', onClick: () => markRead(r) }, t('global.markRead')) : null,
+            ),
+          )
+        }),
+        h('div', { className: 'pluribus-admin-item' },
+          h('div', { className: 'pluribus-global-subhead' }, t('room.manage.new')),
+          h('div', { className: 'pluribus-admin-inline' },
+            h('input', {
+              className: 'pluribus-input', value: newRoom.title, placeholder: t('room.new.titlePlaceholder'), 'aria-label': t('room.new.title'),
+              onChange: e => setNewRoom(prev => ({ ...prev, title: e.target.value })),
+            }),
+            h('input', {
+              className: 'pluribus-input', value: newRoom.goal, placeholder: t('room.new.goalPlaceholder'), 'aria-label': t('room.new.goal'),
+              onChange: e => setNewRoom(prev => ({ ...prev, goal: e.target.value })),
+            }),
+            h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: Boolean(busy) || !String(newRoom.title || '').trim(), onClick: createRoom }, t('room.new.submit')),
+          ),
+          h('div', { className: 'pluribus-global-subhead' }, t('room.new.members')),
+          h('div', { className: 'pluribus-checks' }, inviteCandidates(peers, null, selfId).map(p => h('label', { key: p.deviceId, className: 'pluribus-check' },
+            h('input', {
+              type: 'checkbox', checked: (newRoom.members || []).includes(p.deviceId),
+              onChange: () => setNewRoom(prev => ({ ...prev, members: toggleId(prev.members || [], p.deviceId) })),
+            }),
+            h('span', null, p.name || p.deviceId),
+            p.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
+            p.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
+          ))),
+        ),
       )
 
       const renderTaskGroup = (label, list, mode) => {
@@ -1393,7 +2156,7 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
           list.map(task => {
             const local = taskIsLocal(task, selfId)
             const from = task.fromDeviceId && task.fromDeviceId !== selfId ? t('global.from', { name: task.fromDeviceId }) : ''
-            const mine = task.toDeviceId && task.toDeviceId === selfId ? t('global.forMe') : ''
+            const mine = task.toDeviceId && task.toDeviceId === selfId ? t('task.forMe') : ''
             const showMeta = Boolean(mine || from || !local || task.createdAt)
             return h('div', { key: task.id, className: 'pluribus-global-task' },
               showMeta ? h('div', { className: 'pluribus-global-taskmeta' },
@@ -1403,26 +2166,29 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
                 task.createdAt ? h('span', null, stampLabel(task.createdAt)) : null,
               ) : null,
               h(TaskCard, {
-                task, t, busy,
+                task, t, busy: Boolean(busy),
                 canAct: local && mode !== 'recent',
-                onConfirm: id => act('task.confirm', { taskId: id }),
-                onDeny: id => act('task.deny', { taskId: id }),
-                onCancel: id => act('task.cancel', { taskId: id }),
+                onConfirm: id => actTask('task.confirm', id),
+                onDeny: id => actTask('task.deny', id),
+                onCancel: id => actTask('task.cancel', id),
               }),
             )
           }),
         )
       }
 
-      const renderTasks = () => h('div', { className: 'pluribus-global-card' },
-        h('div', { className: 'pluribus-global-cardhead' },
-          h('div', { className: 'pluribus-global-cardtitle' }, t('global.tasks'), h('span', { className: 'pluribus-global-count' }, `· ${(state.tasks || []).length}`)),
-        ),
-        renderTaskGroup(t('task.pending'), groups.pending, 'pending'),
-        renderTaskGroup(t('global.active'), groups.active, 'active'),
-        renderTaskGroup(t('global.recent'), groups.recent, 'recent'),
-        (state.tasks || []).length === 0 ? h('div', { className: 'pluribus-global-empty' }, t('global.noTasks')) : null,
-      )
+      const renderTasks = () => {
+        const groups = panelTaskGroups(state.tasks, 6)
+        return h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.tasks') },
+          h('div', { className: 'pluribus-global-cardhead' },
+            h('div', { className: 'pluribus-global-cardtitle' }, t('admin.section.tasks'), h('span', { className: 'pluribus-global-count' }, `· ${(state.tasks || []).length}`)),
+          ),
+          renderTaskGroup(t('task.pending'), groups.pending, 'pending'),
+          renderTaskGroup(t('task.active'), groups.active, 'active'),
+          renderTaskGroup(t('task.recent'), groups.recent, 'recent'),
+          (state.tasks || []).length === 0 ? h('div', { className: 'pluribus-global-empty' }, t('global.noTasks')) : null,
+        )
+      }
 
       return h('div', { className: 'pluribus-global' },
         h('style', null, css),
@@ -1430,7 +2196,7 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
           h('div', { className: 'pluribus-global-head' },
             h('div', null,
               h('h1', { className: 'pluribus-global-title' }, t('view.pluribus')),
-              h('p', { className: 'pluribus-global-sub' }, t('global.subtitle')),
+              h('p', { className: 'pluribus-global-sub' }, t('admin.subtitle')),
             ),
             h('div', { className: 'pluribus-global-actions' },
               h('span', { className: 'pluribus-muted' }, t('global.autoRefresh')),
@@ -1438,11 +2204,16 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
             ),
           ),
           error ? h('div', { className: 'pluribus-global-error', role: 'alert' }, error) : null,
+          notice ? h('div', { className: 'pluribus-muted', role: 'status' }, notice) : null,
           !status && loading
             ? h('div', { className: 'pluribus-global-empty' }, t('loading'))
-            : h('div', { className: 'pluribus-global-grid' },
-              h('div', { style: { display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 } }, renderDevices()),
-              h('div', { style: { display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 } }, renderRooms(), renderTasks()),
+            : h('div', { className: 'pluribus-admin-sections' },
+              renderLocal(),
+              renderPair(),
+              renderDevices(),
+              renderGroups(),
+              renderRooms(),
+              renderTasks(),
             ),
         ),
       )
@@ -1453,32 +2224,55 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'pluribus: dictionaries')
         const t = ctx.locale.bind(NS)
-        ctx.slots.inject('conversation.view', () => ctx.slots.register({
-          name: 'conversation.view', id: 'pluribus', order: 20, locale: NS,
-          label: () => t('view.pluribus'),
+        // Native conversation: independent @ button + member overlay.
+        ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+          name: 'conversation.input.left', id: 'pluribus-at', order: 60, locale: NS,
           inject: () => ({ ctx }),
-        }, PluribusView))
-        ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
-          name: 'conversation.session.header.utilities', id: 'pluribus-join', order: 50, locale: NS,
+        }, AtButton))
+        ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
+          name: 'conversation.input.overlay', id: 'pluribus-members', order: 10, locale: NS,
           inject: () => ({ ctx }),
-        }, JoinButton))
-        // Root-scoped overview: the sidebar row (#pluribus) opens the `main` panel whose key is the same id.
+        }, MembersOverlay))
+        ctx.slots.inject('conversation.chat.user.before', () => ctx.slots.register({
+          name: 'conversation.chat.user.before', locale: NS,
+          select: selectPluribusSource,
+          inject: () => ({ ctx }),
+        }, SourceHeader))
+        ctx.slots.inject('conversation.input.placeholder', () => ctx.slots.register({
+          name: 'conversation.input.placeholder', locale: NS,
+          select: selectPlaceholder,
+          inject: () => ({ ctx }),
+        }, PlaceholderHint))
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock', id: 'pluribus-tasks', order: 20, locale: NS,
+          inject: () => ({ ctx }),
+        }, TaskDock))
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay', id: 'pluribus.pair-request', order: 80, locale: NS,
+          inject: () => ({ ctx }),
+        }, PairRequestOverlay))
+        // Root-scoped management page: the sidebar row (#pluribus) opens the `main` panel whose key is the same id.
         ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main', key: 'pluribus', locale: NS,
           inject: () => ({ ctx }),
         }, PluribusPanel))
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-          name: 'sidebar.panellist', id: 'pluribus', order: 30,
+          name: 'sidebar.panellist', id: 'pluribus', order: 30, locale: NS,
           label: () => t('view.pluribus'),
         }, PluribusPanelIcon))
+        // The old conversation tab and header capsule slots are intentionally NOT registered (v3 1.8).
       },
-      // Pure helpers exposed for tests/client*.test.mjs; the plugin loader ignores unknown exports.
+      // Pure helpers exposed for tests/client.test.mjs; the plugin loader ignores unknown exports.
       __test: {
         dicts: { zh, en },
-        inviteCandidates, lanEndpointLabels, unreadCounts, pickRoomId, toggleId,
-        joinMenuItems, applySnapshot, sameBinding, timeLabel, css,
-        applyPanelSnapshot, seedSeen, seedSeenFromReads, lastMessageOf, messagePreview, stampLabel,
-        panelTaskGroups, taskIsLocal, boundSessionForRoom, openSessionAction, busyDeviceIds,
+        css, timeLabel,
+        inviteCandidates, lanEndpointLabels, deviceEndpoint, inviteEndpoints, unreadCounts, toggleId,
+        applySnapshot, sameBinding, applyPanelSnapshot, pickSnapshotFields,
+        seedSeen, seedSeenFromReads, lastMessageOf, messagePreview, stampLabel,
+        panelTaskGroups, taskIsLocal, boundSessionForRoom, openSessionAction, openManagePage, busyDeviceIds,
+        memberSections, flattenMembers, insertPlainMention, atMenu,
+        sourceType, sourceHeaderModel, selectPluribusSource, selectPlaceholder, PLACEHOLDER_HINT,
+        dockTasks,
       },
     }
   },

@@ -7,14 +7,19 @@
         deviceName: ''
         relayUrl: ''
         relayToken: ''
-        dispatchPolicy: confirm
+        dispatchPolicy: auto
         passiveMerge: true
         mergeLimit: 20
         defaultCwd: ''
         lanPort: 8788
         lan: true
+        discovery: true
+        discoveryPort: 8789
         lanPortTries: 8
         defaultPreset: ''
         confirmTimeoutMs: 1800000
         taskTimeoutMs: 1800000
         maxChainDepth: 8
+        remoteCommandMode: silent
+        syncAgentReplies: true
+        commandWhitelist: [goal, plan]

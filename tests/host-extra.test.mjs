@@ -29,7 +29,7 @@ async function waitFor(fn, { timeoutMs = 2500, intervalMs = 5, label = 'conditio
   throw new Error(`timed out waiting for ${label}`)
 }
 
-function makeCore(t, { policy = 'confirm' } = {}) {
+function makeCore(t, { policy = 'confirm', config = {} } = {}) {
   const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-extra-test-'))
   process.env.DSH_HOME = home
   const ctx = {
@@ -39,7 +39,7 @@ function makeCore(t, { policy = 'confirm' } = {}) {
     agents: { get: () => undefined },
     sessions: { get: () => undefined },
   }
-  const core = new PluribusCore(ctx, { deviceName: SELF_NAME, dispatchPolicy: policy, lan: false }, { warn() {} })
+  const core = new PluribusCore(ctx, { deviceName: SELF_NAME, dispatchPolicy: policy, lan: false, ...config }, { warn() {} })
   const events = []
   core.onEvent((event) => events.push(event))
   t.after(() => {
@@ -1050,4 +1050,341 @@ test('room.history.request 的 limit 被夹到 1–200（非数字回退 100）'
   await core.onPeerFrame('p1', { type: FRAME.roomHistoryRequest, requestId: 'r2', roomId: room.id, limit: 'abc' })
   resp = core.state.outbox.filter(i => i.frame?.type === FRAME.roomHistoryResponse).pop()
   assert.equal(resp.frame.messages.length, 100, 'non-numeric limit falls back to 100')
+})
+
+// ---------------------------------------------------------------------------
+// W2 0.4：LAN 恢复 flush outbox / 同步历史；dial 定时器；outbox 去重
+// ---------------------------------------------------------------------------
+
+test('0.4 onLanState(true)：flush outbox 走 LAN（即使没有 relay），并请求房间历史', async (t) => {
+  const { core } = await startCore(t)
+  core.ensurePeerCard('p1', { name: 'Alpha' })
+  const room = core.createRoom({ title: 'Sync', members: ['p1'] })
+  // offline: relay unset → frames land in outbox
+  core.lan = null
+  core.state.outbox.length = 0
+  assert.equal(core.sendFrame('p1', { type: FRAME.card, card: { name: 'Alpha' }, n: 1 }), false)
+  assert.equal(core.sendFrame('p1', { type: FRAME.card, card: { name: 'Alpha' }, n: 2 }), false)
+  assert.equal(core.state.outbox.length, 2)
+
+  // LAN comes back: frames queued for p1 go out over LAN; history request is queued too.
+  const lanSent = []
+  core.lan = {
+    started: true,
+    isConnected: id => id === 'p1',
+    send: (id, frame) => { lanSent.push({ id, frame }); return true },
+  }
+  core.onLanState('p1', true)
+  assert.equal(core.state.outbox.length, 0, 'outbox flushed on LAN recovery')
+  assert.deepEqual(lanSent.filter(x => x.frame.type === FRAME.card).map(x => x.frame.n), [1, 2])
+  const hist = lanSent.find(x => x.frame.type === FRAME.roomHistoryRequest)
+  assert.ok(hist, 'room history requested after LAN (re)connect')
+  assert.equal(hist.frame.roomId, room.id)
+  assert.equal(core.peers().find(p => p.deviceId === 'p1').transport, 'lan')
+})
+
+test('0.4 onLanState(false) 不 flush；sendFrame 失败入 outbox 且相同帧不重复入队', async (t) => {
+  const { core } = await startCore(t)
+  core.ensurePeerCard('p1', { name: 'Alpha' })
+  core.lan = null
+  core.state.outbox.length = 0
+  core.state.outbox.push({ to: 'p1', frame: { type: FRAME.card, n: 1, chain: [] } })
+  core.onLanState('p1', false)
+  assert.equal(core.state.outbox.length, 1, 'disconnect does not flush')
+  // same frame twice → one outbox entry
+  core.state.outbox.length = 0
+  assert.equal(core.sendFrame('p1', { type: FRAME.card, n: 7 }), false)
+  assert.equal(core.sendFrame('p1', { type: FRAME.card, n: 7 }), false)
+  assert.equal(core.state.outbox.length, 1, 'identical pending frame is not duplicated')
+  assert.equal(core.sendFrame('p1', { type: FRAME.card, n: 8 }), false)
+  assert.equal(core.state.outbox.length, 2)
+})
+
+test('0.4 dialLanPeers 只在未连接时拨 LAN 端点；start() 设置 dial 定时器（unref），stop() 清理', async (t) => {
+  const { core } = await startCore(t)
+  assert.ok(core.dialTimer, 'dial timer created at start')
+  core.stop()
+  assert.equal(core.dialTimer, null, 'stop clears dial timer')
+  assert.equal(core.discovery, null)
+
+  const { core: c2 } = await startCore(t)
+  c2.ensurePeerCard('p1', { name: 'Alpha', lanEndpoints: [{ host: '10.0.0.1', port: 8788 }] })
+  c2.ensurePeerCard('p2', { name: 'Beta', lanEndpoints: [{ host: '10.0.0.2', port: 8788 }] })
+  const calls = []
+  c2.lan = {
+    started: true,
+    isConnected: id => id === 'p1',
+    connect: (host, port, id) => { calls.push({ host, port, id }); return Promise.resolve(false) },
+  }
+  await c2.dialLanPeers()
+  assert.deepEqual(calls, [{ host: '10.0.0.2', port: 8788, id: 'p2' }], 'connected peer p1 is not redialed')
+})
+
+// ---------------------------------------------------------------------------
+// W2 0.6：发现接入 / listDiscovered / invitePair / listPairInvites / respondPairInvite
+// ---------------------------------------------------------------------------
+
+test('0.6 discovery 未启用 / LAN 未启动时 core.discovery 为 null；listDiscovered 返回 []', async (t) => {
+  const { core } = await startCore(t) // lan:false
+  assert.equal(core.discovery, null)
+  assert.deepEqual(core.listDiscovered(), [])
+  assert.equal(core.status().discoveryReady, false)
+  const { core: c2 } = await startCore(t, { config: { discovery: false } })
+  assert.equal(c2.discovery, null)
+})
+
+test('0.6 invitePair：生成 inviteId、记录 outgoing、返回 {inviteId}；未知设备抛错', async (t) => {
+  const { core } = await startCore(t)
+  const sent = []
+  core.discovery = {
+    started: true,
+    list: () => [{ deviceId: 'd-b', name: 'B', host: '127.0.0.1', port: 9999 }],
+    invite: (id, payload) => {
+      if (id !== 'd-b') return null
+      sent.push({ id, payload })
+      return { type: 'pair.invite', inviteId: payload.inviteId, from: payload.from, expiresAt: payload.expiresAt }
+    },
+  }
+  const res = core.invitePair({ deviceId: 'd-b' })
+  assert.match(res.inviteId, /\S/)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].id, 'd-b')
+  assert.equal(sent[0].payload.inviteId, res.inviteId)
+  assert.equal(sent[0].payload.from.deviceId, core.deviceId)
+  assert.equal(sent[0].payload.expiresAt > Date.now(), true)
+  const rec = core.state.pendingInvites[res.inviteId]
+  assert.equal(rec.direction, 'out')
+  assert.equal(rec.to.deviceId, 'd-b')
+  assert.equal(core.listPairInvites().some(i => i.inviteId === res.inviteId), false, 'outgoing invites are not listed as incoming')
+  assert.throws(() => core.invitePair({ deviceId: 'unknown' }), /not discovered/)
+  core.discovery = null
+  assert.throws(() => core.invitePair({ deviceId: 'd-b' }), /discovery is not running/)
+})
+
+test('0.6 onPairInvite：存 pendingInvites（带 host/port）并 emit；过期/自己/重复的去重', async (t) => {
+  const { core, events } = await startCore(t)
+  const invite = {
+    type: 'pair.invite', inviteId: 'inv-1', expiresAt: Date.now() + 60_000,
+    from: { deviceId: 'd-a', name: 'A', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.1.5'] },
+  }
+  core.onPairInvite(invite, { host: '192.168.1.9', port: 8789 })
+  const list = core.listPairInvites()
+  assert.equal(list.length, 1)
+  assert.equal(list[0].inviteId, 'inv-1')
+  assert.equal(list[0].from.deviceId, 'd-a')
+  assert.equal(list[0].from.name, 'A')
+  assert.equal(list[0].expiresAt, invite.expiresAt)
+  assert.equal(events.filter(e => e.type === 'pair-invite').length, 1)
+  assert.equal(events.filter(e => e.type === 'pair-invites').length >= 1, true)
+  assert.equal(core.state.pendingInvites['inv-1'].host, '192.168.1.9')
+  assert.equal(core.state.pendingInvites['inv-1'].port, 8789)
+  // duplicate → no new event
+  core.onPairInvite(invite, { host: '192.168.1.9', port: 8789 })
+  assert.equal(events.filter(e => e.type === 'pair-invite').length, 1)
+  // expired ignored
+  core.onPairInvite({ ...invite, inviteId: 'inv-exp', expiresAt: Date.now() - 1 })
+  assert.equal(core.listPairInvites().length, 1)
+  // self ignored
+  core.onPairInvite({ ...invite, inviteId: 'inv-self', from: { ...invite.from, deviceId: core.deviceId } })
+  assert.equal(core.listPairInvites().length, 1)
+  // pair.invite via LAN frame (onPeerFrame) is also stored
+  await core.onPeerFrame('d-a', { type: FRAME.pairInvite, inviteId: 'inv-frame', from: { deviceId: 'd-a', name: 'A', lanPort: 8788, lanAddrs: ['192.168.1.5'] }, expiresAt: Date.now() + 60_000 })
+  assert.equal(core.listPairInvites().some(i => i.inviteId === 'inv-frame'), true)
+  // pair.reject / pair.revoke / pair.accept clear the matching invite
+  await core.onPeerFrame('d-a', { type: FRAME.pairReject, inviteId: 'inv-frame' })
+  assert.equal(core.listPairInvites().some(i => i.inviteId === 'inv-frame'), false)
+  core.onPairInvite({ ...invite, inviteId: 'inv-2' })
+  await core.onPeerFrame('d-a', { type: FRAME.pairRevoke, inviteId: 'inv-2' })
+  assert.equal(core.listPairInvites().some(i => i.inviteId === 'inv-2'), false)
+})
+
+test('0.6 respondPairInvite(accept=false)：删 pending、发 pair.reject、返回 ok', async (t) => {
+  const { core } = await startCore(t)
+  core.ensurePeerCard('d-a', { name: 'A' })
+  core.onPairInvite({
+    type: 'pair.invite', inviteId: 'inv-rej', expiresAt: Date.now() + 60_000,
+    from: { deviceId: 'd-a', name: 'A', lanPort: 8788, lanAddrs: ['192.168.1.5'] },
+  }, { host: '192.168.1.9', port: 8789 })
+  core.state.outbox.length = 0
+  const res = await core.respondPairInvite({ inviteId: 'inv-rej', accept: false })
+  assert.deepEqual(res, { ok: true })
+  assert.equal(core.state.pendingInvites['inv-rej'], undefined)
+  const rej = core.state.outbox.find(i => i.frame?.type === FRAME.pairReject)
+  assert.ok(rej)
+  assert.equal(rej.to, 'd-a')
+  assert.equal(rej.frame.inviteId, 'inv-rej')
+  assert.equal(rej.frame.from.deviceId, core.deviceId)
+  // unknown invite
+  const missing = await core.respondPairInvite({ inviteId: 'nope', accept: true })
+  assert.equal(missing.ok, false)
+})
+
+test('0.6 respondPairInvite(accept=true)：码错保留 pending 可重试；成功后发 pair.accept、落盘 peer、加入默认房间并同步历史', async (t) => {
+  const { core } = await startCore(t)
+  core.onPairInvite({
+    type: 'pair.invite', inviteId: 'inv-acc', expiresAt: Date.now() + 60_000,
+    from: { deviceId: 'd-a', name: 'A', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.1.5'] },
+  }, { host: '192.168.1.9', port: 8789 })
+  let attempts = 0
+  const lanSent = []
+  let connected = false
+  core.lan = {
+    started: true,
+    isConnected: id => connected && id === 'd-a',
+    connect: async (host, port, expect, code) => {
+      attempts += 1
+      assert.equal(host, '192.168.1.9')
+      assert.equal(port, 8788)
+      assert.equal(expect, null)
+      if (code !== '123456') return false
+      // simulate lan.welcome → acceptLanWelcome (dialer side) + a live LAN socket
+      core.acceptLanWelcome('d-a', { name: 'A', publicKey: 'pk-a' })
+      connected = true
+      // real lan.js: adopt conn → notify core (flush outbox + history sync)
+      core.onLanState('d-a', true)
+      return true
+    },
+    send: (id, frame) => { lanSent.push({ id, frame }); return true },
+  }
+  const wrong = await core.respondPairInvite({ inviteId: 'inv-acc', code: '000000', accept: true })
+  assert.equal(wrong.ok, false)
+  assert.match(wrong.error, /wrong code|failed/)
+  assert.ok(core.state.pendingInvites['inv-acc'], 'pending kept after wrong code for retry')
+  assert.equal(core.state.outbox.some(i => i.frame?.type === FRAME.pairAccept), false)
+  assert.equal(lanSent.some(i => i.frame?.type === FRAME.pairAccept), false)
+
+  core.state.outbox.length = 0
+  lanSent.length = 0
+  const ok = await core.respondPairInvite({ inviteId: 'inv-acc', code: '123456', accept: true })
+  assert.deepEqual(ok, { ok: true })
+  assert.equal(core.state.pendingInvites['inv-acc'], undefined)
+  assert.equal(attempts, 2)
+  const acc = [...core.state.outbox.map(i => ({ to: i.to, frame: i.frame })), ...lanSent.map(i => ({ to: i.id, frame: i.frame }))]
+    .find(i => i.frame?.type === FRAME.pairAccept)
+  assert.ok(acc, 'pair.accept sent')
+  assert.equal(acc.to, 'd-a')
+  assert.equal(acc.frame.inviteId, 'inv-acc')
+  assert.equal(acc.frame.from.deviceId, core.deviceId)
+  // peer stored + default room joined
+  assert.ok(core.state.peers['d-a'])
+  const room = core.room('room-default')
+  assert.ok(room)
+  assert.equal(room.title, '同乐者')
+  assert.equal(room.members.some(m => m.deviceId === 'd-a'), true, 'newly paired peer joined the default room')
+  assert.ok(lanSent.some(i => i.frame?.type === FRAME.roomInvite && i.id === 'd-a'))
+  // history sync request after connect
+  assert.ok(lanSent.some(i => i.frame?.type === FRAME.roomHistoryRequest && i.id === 'd-a'))
+})
+
+test('0.6 真实 DiscoveryService：UDP 信标发现 → 邀请 → pendingInvites → 用码接受 → 双方进默认房间', async (t) => {
+  const net = await import('node:net')
+  const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) }) })
+  const { core: a } = await startCore(t, { config: { lan: true, lanPort: await freePort(), discovery: true, discoveryPort: 0, discoverySendAddresses: ['127.0.0.1'] } })
+  const { core: b } = await startCore(t, { config: { lan: true, lanPort: await freePort(), discovery: true, discoveryPort: 0, discoverySendAddresses: ['127.0.0.1'] } })
+  assert.ok(a.discovery?.started, 'discovery started for a')
+  assert.ok(b.discovery?.started, 'discovery started for b')
+  assert.notEqual(a.discovery.boundPort, b.discovery.boundPort)
+  // Point a's beacon at b's discovery port (loopback only, no broadcast in tests).
+  a.discovery.sendTargets = [{ host: '127.0.0.1', port: b.discovery.boundPort }]
+  a.discovery.sendBeacon()
+  await waitFor(() => b.listDiscovered().some(r => r.deviceId === a.deviceId), { label: 'b discovers a' })
+  const rec = b.listDiscovered().find(r => r.deviceId === a.deviceId)
+  assert.equal(rec.lanPort, a.lanPort)
+  assert.equal(rec.host, '127.0.0.1')
+
+  const { inviteId } = b.invitePair({ deviceId: a.deviceId })
+  await waitFor(() => a.listPairInvites().some(i => i.inviteId === inviteId), { label: 'a receives pair invite' })
+  const inv = a.listPairInvites().find(i => i.inviteId === inviteId)
+  assert.equal(inv.from.deviceId, b.deviceId)
+  assert.equal(inv.from.lanPort, b.lanPort)
+
+  const code = b.newLanPairCode()
+  const res = await a.respondPairInvite({ inviteId, code, accept: true })
+  assert.deepEqual(res, { ok: true })
+  await waitFor(() => a.lan.isConnected(b.deviceId) && b.lan.isConnected(a.deviceId), { label: 'LAN connected both ways' })
+  await waitFor(() => (a.room('room-default')?.members || []).some(m => m.deviceId === b.deviceId)
+    && (b.room('room-default')?.members || []).some(m => m.deviceId === a.deviceId), { label: 'both in default room' })
+  assert.equal(a.room('room-default').title, '同乐者')
+  assert.equal(b.room('room-default').title, '同乐者')
+  // pair.accept landed on b
+  await waitFor(() => b.listPairInvites().every(i => i.inviteId !== inviteId), { label: 'b cleared invite' })
+  // both can talk in the default room after pairing
+  a.sendMessage({ roomId: 'room-default', text: 'hello after pairing', senderKind: 'human' })
+  await waitFor(() => b.roomMessages('room-default').some(m => m.text === 'hello after pairing'), { label: 'message delivered' })
+})
+
+// ---------------------------------------------------------------------------
+// W2 0.9：默认全局房间 ensureDefaultRoom / joinSession 无 roomId / 新配对自动加入
+// ---------------------------------------------------------------------------
+
+test('0.9 ensureDefaultRoom：无房间时创建「同乐者」(id room-default, default=true)，幂等；已有其它房间时仍建默认房间', async (t) => {
+  const { core } = await startCore(t)
+  assert.equal(core.rooms().length, 0, 'fresh install creates no room until asked')
+  const room = core.ensureDefaultRoom()
+  assert.equal(room.title, '同乐者')
+  assert.equal(room.id, 'room-default')
+  assert.equal(room.default, true)
+  assert.equal(room.members.length, 1)
+  assert.equal(room.members[0].deviceId, core.deviceId)
+  assert.equal(core.ensureDefaultRoom(), room, 'idempotent')
+  assert.equal(core.rooms().length, 1)
+  const other = core.createRoom({ title: '其它' })
+  assert.equal(core.ensureDefaultRoom(), room, 'still the same default room when other rooms exist')
+  assert.equal(core.room(other.id).default, undefined)
+})
+
+test('0.9 joinSession 不带 roomId → 绑定默认全局房间（不新建房间）', async (t) => {
+  const { core } = await startCore(t)
+  const r1 = core.joinSession({ sessionId: 's1', sessionTitle: 'S1' })
+  assert.equal(r1.roomId, 'room-default')
+  assert.equal(core.state.bindings.s1.roomId, 'room-default')
+  assert.equal(core.rooms().length, 1)
+  assert.equal(core.room('room-default').title, '同乐者')
+  // second session also binds to the same default room
+  const r2 = core.joinSession({ sessionId: 's2', sessionTitle: 'S2' })
+  assert.equal(r2.roomId, 'room-default')
+  assert.equal(core.state.bindings.s2.roomId, 'room-default')
+  assert.equal(core.rooms().length, 1)
+  assert.equal(core.room('room-default').bindings.filter(b => b.deviceId === core.deviceId).length, 2)
+  // explicit roomId still works
+  const other = core.createRoom({ title: 'Other' })
+  assert.equal(core.joinSession({ sessionId: 's3', roomId: other.id }).roomId, other.id)
+})
+
+test('0.9 新配对设备自动加入默认全局房间：acceptLanHello(pairCode) 与 acceptLanWelcome 都会发 room.invite', async (t) => {
+  const { core } = await startCore(t)
+  const code = core.newLanPairCode()
+  assert.equal(core.acceptLanHello('new-peer', { name: 'NewPeer', card: { name: 'NewPeer' }, pairCode: code }), true)
+  const room = core.room('room-default')
+  assert.ok(room, 'default room created on pairing')
+  assert.equal(room.title, '同乐者')
+  assert.equal(room.members.some(m => m.deviceId === 'new-peer'), true)
+  const inv = core.state.outbox.find(i => i.frame?.type === FRAME.roomInvite && i.to === 'new-peer')
+  assert.ok(inv, 'room.invite sent to the freshly paired device')
+  assert.equal(inv.frame.room.id, 'room-default')
+
+  // acceptLanWelcome path (dialer side) also joins the default room.
+  core.acceptLanWelcome('dialer-peer', { name: 'DialerPeer' })
+  assert.equal(core.room('room-default').members.some(m => m.deviceId === 'dialer-peer'), true)
+  assert.ok(core.state.outbox.some(i => i.frame?.type === FRAME.roomInvite && i.to === 'dialer-peer'))
+
+  // joining twice does not duplicate the member or resend invites.
+  core.state.outbox.length = 0
+  core.joinDefaultRoomFor('new-peer')
+  assert.equal(core.room('room-default').members.filter(m => m.deviceId === 'new-peer').length, 1)
+  assert.equal(core.state.outbox.some(i => i.frame?.type === FRAME.roomInvite && i.to === 'new-peer'), false)
+  assert.equal(core.joinDefaultRoomFor(core.deviceId), undefined, 'self is not invited')
+})
+
+test('0.9 收到对端默认房间的 room.invite 后保留 default 标记（同一 room-default 合并）', async (t) => {
+  const { core } = await startCore(t)
+  const local = core.ensureDefaultRoom()
+  assert.equal(local.id, 'room-default')
+  await core.onPeerFrame('p1', {
+    type: FRAME.roomInvite,
+    room: { id: 'room-default', title: '同乐者', members: [{ deviceId: 'p1', name: 'P1' }], bindings: [] },
+  })
+  assert.equal(core.room('room-default').default, true)
+  assert.equal(core.room('room-default').members.some(m => m.deviceId === 'p1'), true)
+  assert.equal(core.rooms().length, 1)
 })

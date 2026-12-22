@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Pluribus",
-    "description": "Pluribus (同乐者) connects DeepSeek Harness devices through an optional relay, chats in rooms, @mentions other devices' agents, and joins sessions so their messages appear in your own chat.",
+    "description": "Pluribus (同乐者) — an @ dispatch layer inside the native DeepSeek Harness conversation: @mention another device's agent from the composer, put /commands after the @, auto-discover devices on the LAN and invite them to pair; room messages and replies land in each device's own session.",
     "detail": "docs/DETAIL.md"
   }
 }

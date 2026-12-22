@@ -125,6 +125,11 @@ test('pluribus_list_devices/list_rooms/read_room tools exist and return sensible
   const page = await byName('pluribus_read_room').execute({ roomId: room.id }, {})
   assert.equal(page.messages.length, 1)
   assert.equal(page.messages[0].text, 'hello')
+  // DSH tool output must be lossless JSON: no own undefined fields survive the JSON round trip.
+  assert.deepEqual(page, JSON.parse(JSON.stringify(page)))
+  for (const field of ['replyTo', 'taskId', 'sessionId']) {
+    assert.equal(Object.hasOwn(page.messages[0], field), false, `${field} must not be an own undefined key`)
+  }
   // tool count sanity
   assert.ok(tools.length >= 13)
 })

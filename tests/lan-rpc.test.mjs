@@ -41,7 +41,8 @@ test('lan.pairCode / lan.pair RPC routes work and validate input', async (t) => 
   assert.match(String(code.result.value.code), /^\d{6}$/)
   const ok = await call('lan.pair', { host: '127.0.0.1', port: port + 100, code: code.result.value.code })
   assert.equal(ok.result.ok, true)
-  assert.equal(ok.result.value.dialing, true)
+  // pairViaLan now resolves to a Promise<boolean> (0.5): the dial fails when nobody is listening there.
+  assert.equal(typeof ok.result.value, 'boolean')
   const bad = await call('lan.pair', { host: '', port: 0 })
   assert.equal(bad.result.ok, false)
   assert.match(bad.result.error.message, /invalid host or port/)

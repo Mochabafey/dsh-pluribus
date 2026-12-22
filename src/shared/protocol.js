@@ -29,6 +29,15 @@ export const FRAME = {
   roomHistoryRequest: 'room.history.request',
   roomHistoryResponse: 'room.history.response',
   sealed: 'sealed',
+  pairInvite: 'pair.invite',
+  pairAccept: 'pair.accept',
+  pairReject: 'pair.reject',
+  pairRevoke: 'pair.revoke',
+  groupSync: 'group.sync',
+  dispatch: 'dispatch',
+  roomDeleted: 'room.deleted',
+  roomMemberRemoved: 'room.memberRemoved',
+  peerBlocked: 'peer.blocked',
 }
 
 /** Message kinds inside a room. */
@@ -60,32 +69,217 @@ export function now() {
   return Date.now()
 }
 
-/** Parse `@name` mentions against known device names. Names may not contain spaces in a mention. */
-export function parseMentions(text, devices) {
-  const names = devices.map(d => ({ id: d.deviceId, name: d.name, lower: String(d.name || '').toLowerCase() }))
-    .filter(d => d.name)
-  const seen = new Set()
-  const out = []
-  const re = /@([^\s@，。,.!?;:：；]+)/g
-  let m
-  while ((m = re.exec(text)) !== null) {
-    const token = m[1].toLowerCase()
-    if (token === 'all' || token === '全部') {
-      for (const d of names) {
-        if (!seen.has(d.id)) { seen.add(d.id); out.push({ deviceId: d.id, name: d.name }) }
+/** Words that address every known device (`@all`, `@全体`, `@全体成员`; `@全部` kept for compatibility). */
+const ALL_MENTION_WORDS = ['全体成员', '全体', '全部', 'all']
+
+/** A mention token ends at whitespace, punctuation, any other non-word symbol, or the end of the text. */
+function isMentionBoundary(ch) {
+  return ch === undefined || !/[\p{L}\p{N}_]/u.test(ch)
+}
+
+/** Longest token wins; on equal length all > device > group. */
+function sortMentionCandidates(candidates) {
+  const rank = { all: 0, device: 1, group: 2 }
+  return candidates.sort((a, b) => (b.token.length - a.token.length)
+    || ((rank[a.kind] ?? 9) - (rank[b.kind] ?? 9)))
+}
+
+/** `start` is the index right after the `@`. */
+function matchMentionAt(text, start, candidates) {
+  for (const candidate of candidates) {
+    const end = start + candidate.token.length
+    if (end > text.length) continue
+    if (text.slice(start, end).toLowerCase() !== candidate.lower) continue
+    if (!isMentionBoundary(text[end])) continue
+    return candidate
+  }
+  return null
+}
+
+function allMentionCandidates() {
+  return ALL_MENTION_WORDS.map(word => ({ kind: 'all', token: word, lower: word.toLowerCase() }))
+}
+
+/** One candidate per case-insensitive token, merging a device's name and deviceId matches. */
+function deviceMentionCandidates(devices) {
+  const byToken = new Map()
+  for (const device of devices) {
+    if (!device || device.deviceId === undefined || device.deviceId === null || device.deviceId === '') continue
+    for (const token of [device.name, device.deviceId]) {
+      if (typeof token !== 'string' || !token) continue
+      const lower = token.toLowerCase()
+      let candidate = byToken.get(lower)
+      if (!candidate) {
+        candidate = { kind: 'device', token, lower, devices: [] }
+        byToken.set(lower, candidate)
       }
-      continue
+      if (!candidate.devices.includes(device)) candidate.devices.push(device)
     }
-    for (const d of names) {
-      if (d.lower === token && !seen.has(d.id)) { seen.add(d.id); out.push({ deviceId: d.id, name: d.name }) }
+  }
+  return [...byToken.values()]
+}
+
+/** Groups match by name. The built-in 「本地」 group (self only) exists even when not persisted. */
+function groupMentionCandidates(groups, selfId) {
+  const byToken = new Map()
+  const add = (group) => {
+    if (!group || group.deletedAt || group.deleted === true) return
+    if (typeof group.name !== 'string' || !group.name) return
+    const lower = group.name.toLowerCase()
+    let candidate = byToken.get(lower)
+    if (!candidate) {
+      candidate = { kind: 'group', token: group.name, lower, groups: [] }
+      byToken.set(lower, candidate)
     }
+    if (!candidate.groups.includes(group)) candidate.groups.push(group)
+  }
+  for (const group of groups) add(group)
+  if (!byToken.has('本地')) {
+    const members = selfId === undefined || selfId === null || selfId === '' ? [] : [selfId]
+    add({ id: 'local', name: '本地', memberDeviceIds: members })
+  }
+  return [...byToken.values()]
+}
+
+function uniqueDeviceIds(ids) {
+  const out = []
+  const seen = new Set()
+  for (const raw of Array.isArray(ids) ? ids : []) {
+    if (raw === undefined || raw === null || raw === '') continue
+    const id = String(raw)
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
   }
   return out
 }
 
-/** Remove @mention tokens from an instruction so the recipient sees a clean request. */
-export function stripMentions(text) {
-  return String(text || '').replace(/@([^\s@，。,.!?;:：；]+)/g, '').replace(/\s+/g, ' ').trim()
+/**
+ * Parse `@name` mentions against known devices. Matches device names (which may contain spaces)
+ * and deviceIds, longest token first, case-insensitively, with a boundary after the token.
+ */
+export function parseMentions(text, devices) {
+  const source = String(text ?? '')
+  const list = (Array.isArray(devices) ? devices : [])
+    .filter(d => d && d.deviceId !== undefined && d.deviceId !== null && d.deviceId !== '')
+  const candidates = sortMentionCandidates([...deviceMentionCandidates(list), ...allMentionCandidates()])
+  const seen = new Set()
+  const out = []
+  const push = (device) => {
+    const key = String(device.deviceId)
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({ deviceId: device.deviceId, name: device.name })
+  }
+  let i = 0
+  while (i < source.length) {
+    const at = source.indexOf('@', i)
+    if (at === -1) break
+    const candidate = matchMentionAt(source, at + 1, candidates)
+    if (!candidate) { i = at + 1; continue }
+    if (candidate.kind === 'all') for (const device of list) push(device)
+    else for (const device of candidate.devices) push(device)
+    i = at + 1 + candidate.token.length
+  }
+  return out
+}
+
+/**
+ * Remove @mention tokens from an instruction so the recipient sees a clean request.
+ * With `matched` ([{name, deviceId}]) only those tokens (plus @all-style words) are removed,
+ * so multi-word names never eat the instruction. Without it, the legacy `@token` strip applies.
+ */
+export function stripMentions(text, matched) {
+  const source = String(text ?? '')
+  if (!Array.isArray(matched)) {
+    return source.replace(/@([^\s@，。,.!?;:：；]+)/g, '').replace(/\s+/g, ' ').trim()
+  }
+  const byToken = new Map()
+  const addToken = (token) => {
+    if (typeof token !== 'string' || !token) return
+    const lower = token.toLowerCase()
+    if (!byToken.has(lower)) byToken.set(lower, { token, lower })
+  }
+  for (const match of matched) {
+    if (!match) continue
+    addToken(match.name)
+    addToken(match.deviceId)
+  }
+  if (matched.length > 0) for (const word of ALL_MENTION_WORDS) addToken(word)
+  const candidates = [...byToken.values()].sort((a, b) => b.token.length - a.token.length)
+  let out = ''
+  let i = 0
+  while (i < source.length) {
+    if (source[i] === '@') {
+      const candidate = matchMentionAt(source, i + 1, candidates)
+      if (candidate) { i = i + 1 + candidate.token.length; continue }
+    }
+    out += source[i]
+    i += 1
+  }
+  return out.replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * Resolve the leading run of @targets and return the remaining text.
+ * `@all`/`@全体`/`@全体成员` → kind 'all' (all devices + self); group names, device names and
+ * deviceIds → 'group' / 'device'. Longest token first, case-insensitive, boundary required.
+ * Only leading targets are consumed; an unknown @token stops matching and stays in `rest`.
+ */
+export function resolveTargets(text, options = {}) {
+  const opts = options || {}
+  const source = String(text ?? '')
+  const devices = Array.isArray(opts.devices) ? opts.devices : []
+  const groups = Array.isArray(opts.groups)
+    ? opts.groups
+    : (opts.groups && typeof opts.groups === 'object' ? Object.values(opts.groups) : [])
+  const selfId = opts.selfId
+  const candidates = sortMentionCandidates([
+    ...allMentionCandidates(),
+    ...deviceMentionCandidates(devices),
+    ...groupMentionCandidates(groups, selfId),
+  ])
+
+  const allIds = uniqueDeviceIds([
+    ...devices.map(d => (d ? d.deviceId : undefined)),
+    selfId,
+  ])
+
+  const targets = []
+  const seenTargets = new Set()
+  const addTarget = (target) => {
+    const key = `${target.kind}:${target.id}`
+    if (seenTargets.has(key)) return
+    seenTargets.add(key)
+    targets.push(target)
+  }
+
+  let pos = 0
+  while (pos < source.length && /\s/.test(source[pos])) pos += 1
+  while (source[pos] === '@') {
+    const candidate = matchMentionAt(source, pos + 1, candidates)
+    if (!candidate) break
+    if (candidate.kind === 'all') {
+      addTarget({ kind: 'all', id: 'all', name: '全体成员', deviceIds: [...allIds] })
+    } else if (candidate.kind === 'group') {
+      for (const group of candidate.groups) {
+        addTarget({
+          kind: 'group',
+          id: String(group.id ?? ''),
+          name: group.name,
+          deviceIds: uniqueDeviceIds(group.memberDeviceIds),
+        })
+      }
+    } else {
+      for (const device of candidate.devices) {
+        const id = String(device.deviceId)
+        addTarget({ kind: 'device', id, name: device.name ?? '', deviceIds: [id] })
+      }
+    }
+    pos += 1 + candidate.token.length
+    while (pos < source.length && /\s/.test(source[pos])) pos += 1
+  }
+  return { targets, rest: source.slice(pos).trim() }
 }
 
 /** Format a room message for injection into a local session. */
