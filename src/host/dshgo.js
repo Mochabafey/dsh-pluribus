@@ -24,9 +24,13 @@
  *     manual address+code form, optional scan action only when the bridge
  *     advertises a camera/scan capability. DSH Go's standard feature list
  *     (audio, voice, micro, overlay, files) has NO camera/QR scanner and the
- *     bridge exposes no scan API, so on today's builds this degrades to
- *     "show address + code text + manual input" (P3 扫码能力待验证).
- *   - 设备: list + remove (unpair/block via core.removePeer).
+ *     bridge exposes no scan API, so on today's builds scanning degrades to
+ *     "show address + code text + manual input" (P3 扫码能力待验证); the QR
+ *     code itself is rendered by the desktop Web GUI, not by this panel.
+ *   - 设备: tap = 解除配对 (core.removePeer, no block), separate 拉黑 rows
+ *     (core.blockDevice), blocked list + 解除拉黑 (core.unblockPeer) — otherwise
+ *     a block on a phone could only be lifted from the desktop management page
+ *     or by editing state.json.
  *   - 分组: create form, list, delete (core.listGroups/createGroup/deleteGroup).
  *   - 房间: create form, list, delete (core.rooms/createRoom/deleteRoom).
  *
@@ -36,41 +40,11 @@
  */
 const PANEL_ID = 'pluribus'
 const ACTION_ID = 'pluribus-open'
-const PAIR_URI_PREFIX = 'pluribus://pair'
 
-/** Build the `pluribus://pair?host=…&port=…&code=…&deviceId=…` URI. */
-export function pairUri({ host, port, code, deviceId } = {}) {
-  const h = String(host || '').trim()
-  if (!h) return ''
-  const params = new URLSearchParams()
-  params.set('host', h)
-  params.set('port', String(Number(port) || 0))
-  if (code) params.set('code', String(code))
-  if (deviceId) params.set('deviceId', String(deviceId))
-  return `${PAIR_URI_PREFIX}?${params.toString()}`
-}
-
-/** Parse a `pluribus://pair?...` URI (or the bare query) → { host, port, code, deviceId } | null. */
-export function parsePairUri(uri) {
-  const raw = String(uri || '').trim()
-  if (!raw) return null
-  let query = ''
-  if (raw.startsWith(PAIR_URI_PREFIX)) query = raw.slice(PAIR_URI_PREFIX.length).replace(/^\?/, '')
-  else if (raw.startsWith('?')) query = raw.slice(1)
-  else if (raw.includes('host=') && raw.includes('port=')) query = raw.replace(/^.*?\?/, '')
-  else return null
-  let params
-  try { params = new URLSearchParams(query) } catch { return null }
-  const host = String(params.get('host') || '').trim()
-  const port = Number(params.get('port'))
-  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return null
-  return {
-    host,
-    port,
-    code: String(params.get('code') || '').trim(),
-    deviceId: String(params.get('deviceId') || '').trim(),
-  }
-}
+// `pairUri` / `parsePairUri` live in src/shared/protocol.js (the Web GUI renders
+// the same URI as a QR code); re-exported here for the existing importers.
+export { pairUri, parsePairUri } from '../shared/protocol.js'
+import { pairUri, parsePairUri } from '../shared/protocol.js'
 
 const clip = (value, max = 120) => {
   const s = String(value ?? '')
@@ -157,6 +131,19 @@ export function registerDshGo(ctx, core) {
           ...(d.dispatchPolicy ? { trailing: d.dispatchPolicy } : {}),
           ...(d.self ? {} : { action: { id: 'removeDevice', args: { deviceId: String(d.deviceId) } } }),
         }))
+        // 拉黑 is a separate entry: a tap on a device row unpairs it (no block),
+        // this row blocks it.
+        const blockItems = devices.filter(d => !d.self).slice(0, 20).map(d => ({
+          title: clip(`拉黑 ${d.name || d.deviceId}`, 60),
+          subtitle: '拉黑后对方无法再配对/Block: it cannot pair again',
+          action: { id: 'blockDevice', args: { deviceId: String(d.deviceId) } },
+        }))
+        const blockedIds = arr(core.state?.blocked)
+        const blockedItems = blockedIds.slice(0, 20).map(id => ({
+          title: clip(String(id), 60),
+          subtitle: '已拉黑/blocked',
+          action: { id: 'unblockDevice', args: { deviceId: String(id) } },
+        }))
         const groupItems = groups.slice(0, 20).map(g => ({
           title: clip(g.name, 60),
           subtitle: clip(`${arr(g.memberDeviceIds).length} 台设备/device(s)`, 120),
@@ -187,6 +174,8 @@ export function registerDshGo(ctx, core) {
           pendingInvites: inviteItems,
           inviteOptions,
           devices: deviceItems,
+          blockables: blockItems,
+          blocked: blockedItems,
           groups: groupItems,
           rooms: roomItems,
           // v2 form draft fields (never mutated by periodic emits — see README note)
@@ -198,6 +187,7 @@ export function registerDshGo(ctx, core) {
             discovered: discoveredItems.length,
             pendingInvites: inviteItems.length,
             devices: deviceItems.length,
+            blocked: blockedItems.length,
             groups: groupItems.length,
             rooms: roomItems.length,
           },
@@ -226,8 +216,8 @@ export function registerDshGo(ctx, core) {
       )
       const codeHint = (caps) => L(
         caps,
-        '配对码有效期 10 分钟；点「生成配对码」刷新。二维码/扫码需要 bridge 的摄像头能力（当前构建未提供，已降级为地址+配对码文本）。',
-        'The code is valid for 10 minutes; tap "New code" to refresh. QR scanning needs a bridge camera capability (not offered by current builds; degraded to address + code text).',
+        '配对码有效期 10 分钟；点「生成配对码」刷新。扫码配对需要 bridge 的摄像头能力（当前构建未提供）：用另一台设备的相机扫「同乐者」管理页上的二维码，或直接输入地址+配对码。',
+        'The code is valid for 10 minutes; tap "New code" to refresh. Scanning needs a bridge camera capability (not offered by current builds): scan the QR code on the Pluribus management page with another device\'s camera, or type the address + code.',
       )
 
       const v2View = (caps) => ({
@@ -271,7 +261,19 @@ export function registerDshGo(ctx, core) {
             children: [
               { type: 'text', text: B('deviceName') },
               { type: 'list', items: B('devices') },
-              { type: 'text', text: L(caps, '移除设备会断开连接并拉黑它。', 'Removing a device disconnects and blocks it.'), tone: 'muted' },
+              { type: 'text', text: L(caps, '点条目 = 解除配对（不拉黑，可重新配对）。', 'Tap an entry to unpair (no block; it can pair again).'), tone: 'muted' },
+              ...(hasBlockable()
+                ? [
+                    { type: 'text', text: L(caps, '拉黑（对方无法再配对）', 'Block (it cannot pair again)'), tone: 'muted' },
+                    { type: 'list', items: B('blockables') },
+                  ]
+                : []),
+              ...(hasBlocked()
+                ? [
+                    { type: 'text', text: L(caps, '已拉黑（点条目解除拉黑，可重新配对）', 'Blocked (tap an entry to unblock; it can pair again)'), tone: 'muted' },
+                    { type: 'list', items: B('blocked') },
+                  ]
+                : []),
               actionsNode(caps, [{ label: L(caps, '刷新', 'Refresh'), action: 'refresh', icon: 'refresh' }]),
             ],
           },
@@ -316,6 +318,18 @@ export function registerDshGo(ctx, core) {
           { type: 'list', items: B('pendingInvites') },
           { type: 'text', text: L(caps, '设备', 'Devices'), tone: 'muted' },
           { type: 'list', items: B('devices') },
+          ...(hasBlockable()
+            ? [
+                { type: 'text', text: L(caps, '拉黑（对方无法再配对）', 'Block (it cannot pair again)'), tone: 'muted' },
+                { type: 'list', items: B('blockables') },
+              ]
+            : []),
+          ...(hasBlocked()
+            ? [
+                { type: 'text', text: L(caps, '已拉黑（点条目解除拉黑）', 'Blocked (tap an entry to unblock)'), tone: 'muted' },
+                { type: 'list', items: B('blocked') },
+              ]
+            : []),
           { type: 'text', text: L(caps, '分组', 'Groups'), tone: 'muted' },
           { type: 'list', items: B('groups') },
           { type: 'text', text: L(caps, '房间', 'Rooms'), tone: 'muted' },
@@ -326,6 +340,12 @@ export function registerDshGo(ctx, core) {
 
       const hasInvites = () => {
         try { return arr(typeof core.listPairInvites === 'function' ? core.listPairInvites() : []).length > 0 } catch { return false }
+      }
+      const hasBlocked = () => {
+        try { return arr(core.state?.blocked).length > 0 } catch { return false }
+      }
+      const hasBlockable = () => {
+        try { return arr(typeof core.listDevices === 'function' ? core.listDevices() : []).some(d => !d.self) } catch { return false }
       }
 
       const view = (scope, caps) => (supportsV2(caps) ? v2View(caps) : v1View(caps))
@@ -469,7 +489,21 @@ export function registerDshGo(ctx, core) {
           if (!deviceId) return toast('缺少设备')
           try { core.removePeer({ deviceId }) } catch (e) { return fail(e) }
           push()
-          return { refresh: true, toast: '已移除设备' }
+          return { refresh: true, toast: '已解除配对，可重新配对' }
+        },
+        blockDevice: (scope, event) => {
+          const deviceId = String(event?.value?.deviceId || '')
+          if (!deviceId) return toast('缺少设备')
+          try { core.blockDevice({ deviceId }) } catch (e) { return fail(e) }
+          push()
+          return { refresh: true, toast: '已拉黑，对方无法再配对' }
+        },
+        unblockDevice: (scope, event) => {
+          const deviceId = String(event?.value?.deviceId || '')
+          if (!deviceId) return toast('缺少设备')
+          try { core.unblockPeer({ deviceId }) } catch (e) { return fail(e) }
+          push()
+          return { refresh: true, toast: '已解除拉黑，可重新配对' }
         },
         groupCreate: (scope, event) => {
           const name = formValue(event, 'groupName')

@@ -17,6 +17,313 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const { useState, useEffect, useRef, useCallback } = React
 
+    /* ---- QR encoder (inlined; no deps, no DOM) -------------------------------
+     * qrEncode(text) -> { version, size, modules:boolean[][] }  (dark = true)
+     * modules[y][x], size === 17 + 4 * version. Byte mode with hand-rolled UTF-8,
+     * error correction level M, smallest version that fits (1..40), mask chosen by
+     * the standard penalty rules. Only ECMAScript built-ins are used (no
+     * TextEncoder, Buffer, DOM, Node APIs), so it also runs in a bare sandbox.
+     *
+     * Verified before inlining: byte-for-byte read back by jsQR, ZXing
+     * (PURE_BARCODE) and Apple Vision, and module-identical to node-qrcode for
+     * every tested input. The golden vectors are frozen in tests/client.test.mjs.
+     */
+    var qrEncode = (function () {
+      'use strict';
+
+      // ISO/IEC 18004 Table 9, error correction level M, versions 1..40:
+      // [total codewords, EC codewords per block, number of blocks].
+      var SPEC = [
+        [26, 10, 1], [44, 16, 1], [70, 26, 1], [100, 18, 2], [134, 24, 2], [172, 16, 4], [196, 18, 4], [242, 22, 4],
+        [292, 22, 5], [346, 26, 5], [404, 30, 5], [466, 22, 8], [532, 22, 9], [581, 24, 9], [655, 24, 10], [733, 28, 10],
+        [815, 28, 11], [901, 26, 13], [991, 26, 14], [1085, 26, 16], [1156, 26, 17], [1258, 28, 17], [1364, 28, 18], [1474, 28, 20],
+        [1588, 28, 21], [1706, 28, 23], [1828, 28, 25], [1921, 28, 26], [2051, 28, 28], [2185, 28, 29], [2323, 28, 31], [2465, 28, 33],
+        [2611, 28, 35], [2761, 28, 37], [2876, 28, 38], [3034, 28, 40], [3196, 28, 43], [3362, 28, 45], [3532, 28, 47], [3706, 28, 49]
+      ];
+
+      // ---- GF(256), primitive polynomial x^8 + x^4 + x^3 + x^2 + 1 (0x11D) ----
+      var EXP = new Array(512), LOG = new Array(256);
+      for (var i = 0, x = 1; i < 255; i++) {
+        EXP[i] = x; LOG[x] = i;
+        x <<= 1; if (x & 0x100) x ^= 0x11d;
+      }
+      for (i = 255; i < 512; i++) EXP[i] = EXP[i - 255]; // doubles the table so EXP[LOG[a] + LOG[b]] needs no modulo
+      function gfMul(a, b) { return a && b ? EXP[LOG[a] + LOG[b]] : 0; }
+
+      // Reed-Solomon generator polynomial g(x) = prod_{i<deg} (x - alpha^i), g[0] is the x^deg coefficient.
+      // Multiplying by (x + alpha^i): each coefficient keeps its index, and the next one gets ^ coeff * alpha^i.
+      var GEN = {};
+      function generator(deg) {
+        if (GEN[deg]) return GEN[deg];
+        var g = [1];
+        for (var i = 0; i < deg; i++) {
+          var next = new Array(g.length + 1).fill(0);
+          for (var j = 0; j < g.length; j++) { next[j] ^= g[j]; next[j + 1] ^= gfMul(g[j], EXP[i]); }
+          g = next;
+        }
+        return (GEN[deg] = g);
+      }
+
+      // EC codewords of one block = remainder of data(x) * x^deg divided by g(x) (synthetic division).
+      function rsRemainder(data, deg) {
+        var g = generator(deg), rem = new Array(deg).fill(0);
+        for (var k = 0; k < data.length; k++) {
+          var factor = data[k] ^ rem[0];
+          rem.shift(); rem.push(0);
+          for (var j = 0; j < deg; j++) rem[j] ^= gfMul(g[j + 1], factor);
+        }
+        return rem;
+      }
+
+      // ---- data codewords: mode + count + payload + terminator + pad ----
+      function dataCodewords(bytes, version) {
+        var spec = SPEC[version - 1], capacity = (spec[0] - spec[1] * spec[2]) * 8;
+        var bits = [];
+        function put(value, len) { for (var b = len - 1; b >= 0; b--) bits.push((value >>> b) & 1); }
+        put(4, 4);                                     // byte mode
+        put(bytes.length, version < 10 ? 8 : 16);      // character count indicator: 8 bits up to v9, 16 from v10
+        for (var k = 0; k < bytes.length; k++) put(bytes[k], 8);
+        for (var t = 0; t < 4 && bits.length < capacity; t++) bits.push(0); // terminator: up to four 0 bits
+        while (bits.length % 8) bits.push(0);          // pad to a whole codeword
+        var out = [];
+        for (var p = 0; p < bits.length; p += 8) {
+          var v = 0;
+          for (var q = 0; q < 8; q++) v = (v << 1) | bits[p + q];
+          out.push(v);
+        }
+        for (var pad = 0; out.length * 8 < capacity; pad++) out.push(pad % 2 ? 0x11 : 0xec); // 0xEC, 0x11 alternating
+        return out;
+      }
+
+      // ---- split into blocks, add EC, interleave ----
+      function interleave(data, version) {
+        var spec = SPEC[version - 1], ec = spec[1], blocks = spec[2];
+        var dataCount = spec[0] - ec * blocks;
+        var shortLen = Math.floor(dataCount / blocks), longs = dataCount % blocks; // `longs` blocks hold one extra data codeword
+        var dataBlocks = [], ecBlocks = [];
+        for (var b = 0, off = 0; b < blocks; b++) {
+          var len = shortLen + (b >= blocks - longs ? 1 : 0);
+          var block = data.slice(off, off + len);
+          dataBlocks.push(block);
+          ecBlocks.push(rsRemainder(block, ec));
+          off += len;
+        }
+        // Interleaving: take codeword i of every block in turn, data first, then the same for EC codewords.
+        var out = [];
+        for (var i = 0; i <= shortLen; i++) for (var r = 0; r < blocks; r++) if (i < dataBlocks[r].length) out.push(dataBlocks[r][i]);
+        for (i = 0; i < ec; i++) for (r = 0; r < blocks; r++) out.push(ecBlocks[r][i]);
+        return out;
+      }
+
+      // ---- BCH remainder, used for format (gen 0x537, 10 bits) and version (gen 0x1F25, 12 bits) information ----
+      function bch(data, gen, deg) {
+        var genBits = 32 - Math.clz32(gen), d = data << deg;
+        while (d >= 1 << deg) d ^= gen << (32 - Math.clz32(d) - genBits);
+        return (data << deg) | d;
+      }
+
+      // Centres of the alignment patterns: 6, size-7 and evenly spaced points in between.
+      function alignCenters(version) {
+        if (version === 1) return [];
+        var n = 17 + 4 * version, count = ((version / 7) | 0) + 2;
+        var step = version === 32 ? 26 : Math.ceil((n - 13) / (2 * count - 2)) * 2; // v32 is the one exception in the standard
+        var pos = [n - 7];
+        for (var i = 1; i < count - 1; i++) pos.push(n - 7 - i * step);
+        pos.push(6);
+        return pos;
+      }
+
+      // ---- function patterns; `fn` marks every module that is not data ----
+      function drawFunctionPatterns(m, fn, version) {
+        var n = m.length, i, y, x;
+        function set(y, x, dark) { m[y][x] = dark; fn[y][x] = true; }
+        // Finder patterns (7x7) with their light separators, in three corners.
+        var corners = [[0, 0], [0, n - 7], [n - 7, 0]];
+        for (var c = 0; c < 3; c++) {
+          for (y = -1; y <= 7; y++) for (x = -1; x <= 7; x++) {
+            var cy = corners[c][0] + y, cx = corners[c][1] + x;
+            if (cy < 0 || cx < 0 || cy >= n || cx >= n) continue;
+            var inside = y >= 0 && y <= 6 && x >= 0 && x <= 6;
+            var dark = inside && (y === 0 || y === 6 || x === 0 || x === 6 || (y >= 2 && y <= 4 && x >= 2 && x <= 4));
+            set(cy, cx, dark);
+          }
+        }
+        // Timing patterns: alternating modules on row 6 and column 6.
+        for (i = 8; i < n - 8; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+        // Alignment patterns (5x5): dark ring, light ring, dark centre. They overwrite the timing pattern where they meet.
+        var pos = alignCenters(version);
+        for (y = 0; y < pos.length; y++) for (x = 0; x < pos.length; x++) {
+          if ((pos[y] === 6 && pos[x] === 6) || (pos[y] === 6 && pos[x] === n - 7) || (pos[y] === n - 7 && pos[x] === 6)) continue; // finder corners
+          for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) {
+            set(pos[y] + dy, pos[x] + dx, Math.max(Math.abs(dy), Math.abs(dx)) !== 1);
+          }
+        }
+        // Reserve both format information strips (values are written after the mask is chosen).
+        // Strip 1 wraps the top-left finder (row 8 / column 8, up to and including module (8,8));
+        // strip 2 sits next to the other two finders, and its last module is the dark module.
+        for (i = 0; i < 9; i++) { fn[8][i] = true; fn[i][8] = true; }
+        for (i = 0; i < 8; i++) { fn[8][n - 1 - i] = true; fn[n - 1 - i][8] = true; }
+        // Version information (v7+): 18 bits, two 6x3 blocks, LSB first.
+        if (version >= 7) {
+          var bits = bch(version, 0x1f25, 12);
+          for (i = 0; i < 18; i++) {
+            var a = (i / 3) | 0, b = n - 11 + (i % 3), bit = ((bits >>> i) & 1) === 1;
+            set(a, b, bit); set(b, a, bit);
+          }
+        }
+      }
+
+      // ---- codeword placement: two-column zigzag, right to left, up then down ----
+      function placeData(m, fn, codewords) {
+        var n = m.length, bit = 0, up = true, total = codewords.length * 8;
+        for (var right = n - 1; right > 0; right -= 2) {
+          if (right === 6) right = 5;                       // skip the vertical timing column
+          for (var v = 0; v < n; v++) {
+            var y = up ? n - 1 - v : v;
+            for (var x = right; x >= right - 1; x--) {      // right column of the pair first
+              if (fn[y][x]) continue;
+              // Bits are consumed MSB first; the leftover "remainder" modules stay light.
+              m[y][x] = bit < total && ((codewords[bit >> 3] >>> (7 - (bit & 7))) & 1) === 1;
+              bit++;
+            }
+          }
+          up = !up;
+        }
+      }
+
+      // ---- format information: EC level M (bits 00) + mask, BCH(15,5), XOR 0x5412 ----
+      function writeFormat(m, mask) {
+        var n = m.length, bits = bch(mask, 0x537, 10) ^ 0x5412;
+        for (var i = 0; i < 15; i++) {
+          var dark = ((bits >>> i) & 1) === 1;
+          m[i < 6 ? i : i < 8 ? i + 1 : n - 15 + i][8] = dark;  // copy 1: down column 8, then up from the bottom-left
+          m[8][i < 8 ? n - 1 - i : i < 9 ? 7 : 14 - i] = dark;  // copy 2: left along row 8 from the top-right
+        }
+        m[n - 8][8] = true;                                  // dark module
+      }
+
+      // ---- mask penalty (ISO/IEC 18004): N1 runs, N2 blocks, N3 finder-like, N4 dark balance ----
+      function penalty(m) {
+        var n = m.length, score = 0, dark = 0, d, i, j, run, bits;
+        for (d = 0; d < 2; d++) {                            // d = 0 scans rows, d = 1 scans columns
+          for (i = 0; i < n; i++) {
+            run = 1;
+            bits = 0;
+            for (j = 0; j < n; j++) {
+              var cur = d ? m[j][i] : m[i][j];
+              if (j > 0) {
+                // N1: 3 points for a run of 5 same-coloured modules, +1 for each extra module.
+                if (cur === (d ? m[j - 1][i] : m[i][j - 1])) { run++; if (run === 5) score += 3; else if (run > 5) score++; } else run = 1;
+              }
+              // N3: 40 points per 1:1:3:1:1 pattern with four light modules on one side (an 11-module window).
+              bits = ((bits << 1) & 0x7ff) | cur;
+              if (j >= 10 && (bits === 0x5d0 || bits === 0x05d)) score += 40;
+            }
+          }
+        }
+        for (i = 0; i < n - 1; i++) for (j = 0; j < n - 1; j++) {
+          // N2: 3 points per 2x2 block of one colour.
+          if (m[i][j] === m[i][j + 1] && m[i][j] === m[i + 1][j] && m[i][j] === m[i + 1][j + 1]) score += 3;
+        }
+        for (i = 0; i < n; i++) for (j = 0; j < n; j++) if (m[i][j]) dark++;
+        // N4: 10 points per 5% the dark share deviates from 50%.
+        return score + Math.abs(Math.ceil((dark * 100 / (n * n)) / 5) - 10) * 10;
+      }
+
+      var MASKS = [
+        function (y, x) { return (y + x) % 2 === 0; },
+        function (y, x) { return y % 2 === 0; },
+        function (y, x) { return x % 3 === 0; },
+        function (y, x) { return (y + x) % 3 === 0; },
+        function (y, x) { return (((y / 2) | 0) + ((x / 3) | 0)) % 2 === 0; },
+        function (y, x) { return (y * x) % 2 + (y * x) % 3 === 0; },
+        function (y, x) { return ((y * x) % 2 + (y * x) % 3) % 2 === 0; },
+        function (y, x) { return ((y * x) % 3 + (y + x) % 2) % 2 === 0; }
+      ];
+
+      // Try all eight masks on the data modules only; keep the lowest penalty (lowest id on ties).
+      function pickMask(base, fn) {
+        var n = base.length, best = null, bestScore = Infinity;
+        for (var mask = 0; mask < 8; mask++) {
+          var m = base.map(function (row) { return row.slice(); });
+          for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) {
+            if (!fn[y][x] && MASKS[mask](y, x)) m[y][x] = !m[y][x];
+          }
+          writeFormat(m, mask);                             // the penalty is measured on the complete symbol
+          var score = penalty(m);
+          if (score < bestScore) { bestScore = score; best = m; }
+        }
+        return best;
+      }
+
+      // UTF-8 bytes of a JS string; a lone surrogate becomes U+FFFD, as TextEncoder would do.
+      function utf8(text) {
+        var out = [];
+        for (var k = 0; k < text.length; k++) {
+          var c = text.charCodeAt(k), cp = c;
+          if (c >= 0xd800 && c < 0xdc00 && k + 1 < text.length) {
+            var lo = text.charCodeAt(k + 1);
+            if (lo >= 0xdc00 && lo < 0xe000) { cp = 0x10000 + ((c & 0x3ff) << 10) + (lo & 0x3ff); k++; }
+          }
+          if (cp >= 0xd800 && cp < 0xe000) cp = 0xfffd;      // lone surrogate -> replacement character
+          if (cp < 0x80) out.push(cp);
+          else if (cp < 0x800) out.push(0xc0 | (cp >> 6), 0x80 | (cp & 63));
+          else if (cp < 0x10000) out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+          else out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+        }
+        return out;
+      }
+
+      return function qrEncode(text) {
+        if (typeof text !== 'string') throw new TypeError('qrEncode: text must be a string');
+        var bytes = utf8(text), version = 0, v, spec, limit = 0;
+        // Smallest version whose data capacity holds 4 mode bits + the count indicator + the payload.
+        for (v = 1; v <= 40; v++) {
+          spec = SPEC[v - 1];
+          if (4 + (v < 10 ? 8 : 16) + bytes.length * 8 <= (spec[0] - spec[1] * spec[2]) * 8) { version = v; break; }
+        }
+        if (!version) {
+          spec = SPEC[39];
+          limit = Math.floor(((spec[0] - spec[1] * spec[2]) * 8 - 20) / 8);
+          throw new RangeError('qrEncode: text is too long (' + bytes.length + ' UTF-8 bytes, level M holds ' + limit + ')');
+        }
+        var n = 17 + 4 * version;
+        var base = [], fn = [];
+        for (v = 0; v < n; v++) { base.push(new Array(n).fill(false)); fn.push(new Array(n).fill(false)); }
+        drawFunctionPatterns(base, fn, version);
+        placeData(base, fn, interleave(dataCodewords(bytes, version), version));
+        return { version: version, size: n, modules: pickMask(base, fn) };
+      };
+    })();
+
+    /**
+     * The pairing URI as a QR code (inline SVG, crisp at any size). Quiet zone is
+     * 4 modules per ISO; one path holds every dark module so the SVG stays small.
+     * Returns null when the text cannot be encoded — the address + code text next
+     * to it is always enough to pair by hand.
+     */
+    function qrMatrixSvg(text, { quiet = 4, pixels = 168 } = {}) {
+      let qr
+      try { qr = qrEncode(String(text ?? '')) } catch { return null }
+      const total = qr.size + quiet * 2
+      let d = ''
+      for (let y = 0; y < qr.size; y++) {
+        let run = 0
+        for (let x = 0; x <= qr.size; x++) {
+          const dark = x < qr.size && qr.modules[y][x]
+          if (dark) { run++; continue }
+          if (run) { d += `M${x - run + quiet} ${y + quiet}h${run}v1h-${run}z`; run = 0 }
+        }
+      }
+      return h('svg', {
+        className: 'pluribus-pair-qrcode', role: 'img', 'aria-label': String(text ?? ''),
+        width: pixels, height: pixels, viewBox: `0 0 ${total} ${total}`, shapeRendering: 'crispEdges',
+      },
+        h('rect', { x: 0, y: 0, width: total, height: total, fill: '#fff' }),
+        h('path', { d, fill: '#000' }),
+      )
+    }
+
     const NS = 'pluribus'
     const zh = {
       'view.pluribus': '同乐者',
@@ -118,6 +425,7 @@ window.__ModuleLoader__.load({
       'pair.myCode': '我的配对码',
       'pair.myCode.generate': '生成配对码',
       'pair.myCode.hint': '生成后把配对码发给对方（一次性，重新生成会替换旧的）',
+      'pair.qr.hint': '让对方用相机扫这个二维码，或在它的「同乐者 → 配对」里扫；也可以直接念下面的地址 + 配对码。',
       'pair.manual': '用地址配对',
       'pair.manual.code': '对方配对码',
       'pair.pending': '待处理的配对邀请',
@@ -180,7 +488,11 @@ window.__ModuleLoader__.load({
       'room.owner': '房主',
       'devices.remove': '解除配对',
       'devices.remove.confirm': '再点一次：解除配对',
-      'devices.blocked': '已解除配对 {count} 台（拉黑）',
+      'devices.block': '拉黑',
+      'devices.block.confirm': '再点一次：拉黑',
+      'devices.blocked': '已拉黑 {count} 台',
+      'devices.unblock': '解除拉黑',
+      'devices.unblock.hint': '解除后该设备可重新配对；之前的房间成员关系不会恢复。',
       'devices.offline': '离线',
       'group.title': '分组',
       'group.builtin': '内置',
@@ -306,6 +618,7 @@ window.__ModuleLoader__.load({
       'pair.myCode': 'My pairing code',
       'pair.myCode.generate': 'Generate code',
       'pair.myCode.hint': 'Give this code to the other device (one-time; generating again replaces it)',
+      'pair.qr.hint': 'Have the other device scan this QR code with its camera (or in its Pluribus → Pairing); you can also just read out the address + code below.',
       'pair.manual': 'Pair by address',
       'pair.manual.code': 'Their pairing code',
       'pair.pending': 'Pending pairing invites',
@@ -368,7 +681,11 @@ window.__ModuleLoader__.load({
       'room.owner': 'owner',
       'devices.remove': 'Unpair',
       'devices.remove.confirm': 'Click again: unpair',
-      'devices.blocked': '{count} unpair(s) blocked',
+      'devices.block': 'Block',
+      'devices.block.confirm': 'Click again: block',
+      'devices.blocked': '{count} blocked',
+      'devices.unblock': 'Unblock',
+      'devices.unblock.hint': 'The device can pair again; its old room memberships are not restored.',
       'devices.offline': 'offline',
       'group.title': 'Groups',
       'group.builtin': 'built-in',
@@ -558,6 +875,11 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
 .pluribus-admin-itemhead { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .pluribus-admin-sections { display:flex; flex-direction:column; gap:16px; }
 .pluribus-name-input { max-width:280px; }
+/* ---- pairing QR code ---- */
+.pluribus-pair-qr { display:flex; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-top:6px; }
+.pluribus-pair-qrcode { flex:none; border-radius:var(--dsw-radius-md); border:0.5px solid var(--dsw-alias-border-l1); background:#fff; }
+.pluribus-pair-qrtext { flex:1; min-width:180px; display:flex; flex-direction:column; gap:4px; }
+.pluribus-pair-uri { word-break:break-all; font-size:11px; }
 @media (max-width: 760px) { .pluribus-admin-grid2 { grid-template-columns:minmax(0, 1fr); } }
 `
 
@@ -565,12 +887,34 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       const conn = ctx.connection || ctx.get?.('connection')
       if (!conn?.rpc?.call) return Promise.reject(new Error('connection rpc unavailable'))
       return conn.rpc.call('/api', 'pluribus', { method, payload }, signal).then((result) => {
-        if (result && result.ok === true) return result.value
+        if (result && result.ok === true) {
+          if (method === 'events.poll') noteBoundSessions(result.value)
+          return result.value
+        }
         const message = result?.error?.message || 'pluribus call failed'
         const err = new Error(message)
         err.code = result?.error?.code
         throw err
       })
+    }
+
+    /**
+     * Session ids currently bound to a room, as of the last events.poll any
+     * component received. The placeholder chain's owner props carry nothing but
+     * `sessionId` (and its selector must stay a pure function of them), so this
+     * module-level mirror is how the selector tells a bound session from an
+     * unbound one — otherwise the @ hint replaced the native placeholder of
+     * every composer, including home and unbound sessions.
+     */
+    const boundSessions = new Set()
+
+    function noteBoundSessions(snapshot) {
+      const bindings = snapshot && typeof snapshot === 'object' ? snapshot.bindings : null
+      if (!bindings || typeof bindings !== 'object') return
+      boundSessions.clear()
+      for (const [sessionId, binding] of Object.entries(bindings)) {
+        if (sessionId && binding && binding.roomId) boundSessions.add(sessionId)
+      }
     }
 
     // ------------------------------------------------------------ pure helpers
@@ -1261,9 +1605,14 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
 
     const PLACEHOLDER_HINT = Object.freeze({ hint: 'placeholder.hint' })
 
-    /** conversation.input.placeholder chain selector (pure function of the owner). */
+    /**
+     * conversation.input.placeholder chain selector. Still a pure function of
+     * the owner (`sessionId` only), but it declines for every session that is
+     * not bound to a room — otherwise the @ hint replaced the native
+     * placeholder of every composer, including home and unbound sessions.
+     */
     function selectPlaceholder(owner) {
-      return owner?.sessionId ? PLACEHOLDER_HINT : null
+      return owner?.sessionId && boundSessions.has(owner.sessionId) ? PLACEHOLDER_HINT : null
     }
 
     /** conversation.chat.user.before chain selector (pure; legacy xdev rows still render). */
@@ -1525,6 +1874,9 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       const [newRoom, setNewRoom] = useState({ title: '', goal: '', members: [] })
       const [armed, setArmed] = useState({})
       const [pairCode, setPairCode] = useState('')
+      // Everything the other device needs to pair: { code, uri, endpoints, expiresAt }.
+      // `uri` is a pluribus://pair?… link rendered as a QR code below.
+      const [pairInfo, setPairInfo] = useState(null)
       const [pairAddr, setPairAddr] = useState('')
       const [pairCodeInput, setPairCodeInput] = useState('')
       const [inviteDrafts, setInviteDrafts] = useState({})
@@ -1723,6 +2075,7 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         try {
           const r = await call(ctx, 'lan.pairCode', {})
           setPairCode(String(r?.code || ''))
+          setPairInfo(r && r.uri ? r : null)
           setError('')
         } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
         finally { setBusy('') }
@@ -1764,6 +2117,8 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         } finally { setBusy('') }
       }
       const removePeer = (deviceId) => run('peer:' + deviceId, 'peer.remove', { deviceId })
+      const blockDevice = (deviceId) => run('peer-block:' + deviceId, 'peer.block', { deviceId })
+      const unblockPeer = (deviceId) => run('unblock:' + deviceId, 'peer.unblock', { deviceId })
       const createGroup = async () => {
         const name = String(newGroup.name || '').trim()
         if (!name) return
@@ -1915,7 +2270,6 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
           ),
           h('div', { className: 'pluribus-muted' }, t('settings.whitelist.hint')),
         ),
-        (state.blocked || []).length ? h('div', { className: 'pluribus-muted' }, t('devices.blocked', { count: state.blocked.length })) : null,
       )
 
       const renderPair = () => h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.pair') },
@@ -1941,6 +2295,14 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
           pairCode ? h('code', { className: 'pluribus-code pluribus-pair-code' }, pairCode) : null,
         ),
         h('div', { className: 'pluribus-muted' }, t('pair.myCode.hint')),
+        pairInfo ? h('div', { className: 'pluribus-pair-qr' },
+          qrMatrixSvg(pairInfo.uri),
+          h('div', { className: 'pluribus-pair-qrtext' },
+            h('div', { className: 'pluribus-muted' }, t('pair.qr.hint')),
+            h('code', { className: 'pluribus-code pluribus-pair-uri' }, pairInfo.uri),
+            (pairInfo.endpoints || []).length ? h('div', { className: 'pluribus-muted' }, pairInfo.endpoints.join(' · ')) : null,
+          ),
+        ) : null,
 
         h('div', { className: 'pluribus-global-subhead' }, t('pair.manual')),
         h('div', { className: 'pluribus-admin-inline' },
@@ -2002,8 +2364,20 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
           deviceEndpoint(p) ? h('span', { className: 'pluribus-muted' }, deviceEndpoint(p)) : null,
           p.lastSeen ? h('span', { className: 'pluribus-muted' }, stampLabel(p.lastSeen)) : null,
           confirmButton('peer-remove:' + p.deviceId, t('devices.remove'), t('devices.remove.confirm'), () => removePeer(p.deviceId)),
+          confirmButton('peer-block:' + p.deviceId, t('devices.block'), t('devices.block.confirm'), () => blockDevice(p.deviceId)),
         )),
-        (state.blocked || []).length ? h('div', { className: 'pluribus-muted' }, t('devices.blocked', { count: state.blocked.length })) : null,
+        // Blocked devices are gone from `peers`, so they get their own rows: this
+        // is the only way back (拉黑 = remove + block, 解除拉黑 = may pair again).
+        (state.blocked || []).length ? h('div', { className: 'pluribus-global-subhead' }, t('devices.blocked', { count: state.blocked.length })) : null,
+        (state.blocked || []).map(id => h('div', { key: 'blocked:' + id, className: 'pluribus-global-device' },
+          h('span', { className: 'pluribus-dot' }),
+          h('code', { className: 'pluribus-code' }, id),
+          h('button', {
+            type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy),
+            onClick: () => unblockPeer(id),
+          }, t('devices.unblock')),
+        )),
+        (state.blocked || []).length ? h('div', { className: 'pluribus-muted' }, t('devices.unblock.hint')) : null,
       )
 
       const renderGroups = () => h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.groups') },
@@ -2271,8 +2645,9 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         seedSeen, seedSeenFromReads, lastMessageOf, messagePreview, stampLabel,
         panelTaskGroups, taskIsLocal, boundSessionForRoom, openSessionAction, openManagePage, busyDeviceIds,
         memberSections, flattenMembers, insertPlainMention, atMenu,
-        sourceType, sourceHeaderModel, selectPluribusSource, selectPlaceholder, PLACEHOLDER_HINT,
+        sourceType, sourceHeaderModel, selectPluribusSource, selectPlaceholder, PLACEHOLDER_HINT, noteBoundSessions,
         dockTasks,
+        qrEncode, qrMatrixSvg,
       },
     }
   },

@@ -82,7 +82,9 @@ async function handleRpc(core, method, payload) {
       if (payload.sessionId) core.unbindSession(payload.sessionId)
       return { ok: true }
     case 'lan.pairCode':
-      return { code: core.newLanPairCode() }
+      // Fresh code → hand back everything the UI needs to show it (text + QR URI).
+      core.newLanPairCode()
+      return core.pairInfo()
     case 'lan.pair':
       return core.pairViaLan(payload)
     case 'room.bindTarget':
@@ -153,8 +155,11 @@ async function handleRpc(core, method, payload) {
     case 'room.kick':
       return core.kickMember({ roomId: payload.roomId, deviceId: payload.deviceId })
     case 'peer.remove':
-      core.removePeer({ deviceId: payload.deviceId })
-      return { ok: true }
+      return core.removePeer({ deviceId: payload.deviceId })
+    case 'peer.block':
+      return core.blockDevice({ deviceId: payload.deviceId })
+    case 'peer.unblock':
+      return core.unblockPeer({ deviceId: payload.deviceId })
     default:
       throw new Error(`unknown pluribus method: ${method}`)
   }

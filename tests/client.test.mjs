@@ -13,6 +13,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -326,8 +327,17 @@ function createMockHost(overrides = {}) {
       }
       case 'peer.remove': {
         db.peers = db.peers.filter(p => p.deviceId !== payload.deviceId)
-        db.blocked = [...db.blocked, payload.deviceId]
-        return { ok: true }
+        return { ok: true, blocked: false }
+      }
+      case 'peer.block': {
+        db.peers = db.peers.filter(p => p.deviceId !== payload.deviceId)
+        if (!db.blocked.includes(payload.deviceId)) db.blocked = [...db.blocked, payload.deviceId]
+        return { ok: true, blocked: true }
+      }
+      case 'peer.unblock': {
+        const had = db.blocked.includes(payload.deviceId)
+        db.blocked = db.blocked.filter(id => id !== payload.deviceId)
+        return { ok: true, unblocked: had }
       }
       case 'groups.list': return db.groups
       case 'group.create': {
@@ -346,7 +356,11 @@ function createMockHost(overrides = {}) {
         db.groups = db.groups.filter(x => x.id !== payload.groupId)
         return { ok: true }
       }
-      case 'lan.pairCode': return { code: '222222' }
+      case 'lan.pairCode': return {
+        code: '222222', host: '192.168.50.174', port: 8788, deviceId: 'dev-self',
+        expiresAt: Date.now() + 600000, endpoints: ['192.168.50.174:8788', '10.0.0.5:8788'],
+        uri: 'pluribus://pair?host=192.168.50.174&port=8788&code=222222&deviceId=dev-self',
+      }
       case 'lan.pair': return payload.code === '111111'
       case 'device.updateCard':
         db.status.deviceName = payload.name
@@ -1128,7 +1142,7 @@ test('MembersOverlay: 管理分组… opens the management page (layout.selectPa
 
 test('chat.user.before select is a pure function of the owner source kind', () => {
   const { exports } = loadBundle()
-  const { selectPluribusSource, selectPlaceholder } = exports.__test
+  const { selectPluribusSource, selectPlaceholder, noteBoundSessions } = exports.__test
   const src = { kind: 'pluribus', senderName: 'Windows', senderDeviceId: 'peer-1', roomName: '发布计划', seq: 4 }
   assert.equal(selectPluribusSource({ source: src, kind: 'user' }), src, 'pluribus source selected')
   assert.equal(selectPluribusSource({ source: { kind: 'user' }, kind: 'user' }), null)
@@ -1138,13 +1152,28 @@ test('chat.user.before select is a pure function of the owner source kind', () =
   // legacy xdev rows from pre-rename sessions still render
   const legacy = { kind: 'xdev', senderName: 'old' }
   assert.equal(selectPluribusSource({ source: legacy, kind: 'user' }), legacy)
-  // placeholder chain: any sessionId gets the static hint object, else null
+  // placeholder chain: unbound sessions decline (the native placeholder must
+  // survive), bound sessions get the stable static hint object
+  assert.equal(selectPlaceholder({ sessionId: 'sess-1' }), null, 'unbound session declines')
+  assert.equal(selectPlaceholder({}), null)
+  assert.equal(selectPlaceholder(null), null)
+  noteBoundSessions({ bindings: { 'sess-1': { roomId: 'room-a' } } })
   const hint = selectPlaceholder({ sessionId: 'sess-1' })
   assert.ok(hint && typeof hint === 'object')
   assert.equal(hint.hint, 'placeholder.hint')
-  assert.equal(selectPlaceholder({}), null)
-  assert.equal(selectPlaceholder(null), null)
-  assert.equal(selectPlaceholder({ sessionId: 'sess-2' }), hint, 'stable static object')
+  assert.equal(selectPlaceholder({ sessionId: 'sess-2' }), null, 'a binding-less id still declines')
+  assert.equal(selectPlaceholder({ sessionId: 'sess-1' }), hint, 'stable static object')
+  // a room-less binding entry (stale row) does not count as bound
+  noteBoundSessions({ bindings: { 'sess-3': {} } })
+  assert.equal(selectPlaceholder({ sessionId: 'sess-3' }), null)
+  // a later poll that dropped the binding revokes the hint again
+  noteBoundSessions({ bindings: {} })
+  assert.equal(selectPlaceholder({ sessionId: 'sess-1' }), null)
+  // malformed snapshots leave the previous set alone
+  noteBoundSessions({ bindings: { 'sess-1': { roomId: 'room-a' } } })
+  noteBoundSessions(null)
+  noteBoundSessions({})
+  assert.equal(selectPlaceholder({ sessionId: 'sess-1' }), hint)
 })
 
 test('SourceHeader renders avatar · device · IP:port · transport · time · type from the matched source', async () => {
@@ -1210,15 +1239,23 @@ test('SourceHeader survives a malformed source and unknown sender', async () => 
 
 test('conversation.input.placeholder chain renders the static @ hint (+ bound room from ctx)', async () => {
   const mock = createMockHost()
-  const { exports } = loadBundle()
-  const hint = exports.__test.selectPlaceholder({ sessionId: 'sess-1' })
-  const rt = mountSlot('conversation.input.placeholder', { rpc: mock.rpc, sessionId: 'sess-1', extraProps: { matched: hint } })
+  const rt = mountSlot('conversation.input.placeholder', { rpc: mock.rpc, sessionId: 'sess-1', extraProps: { matched: { hint: 'placeholder.hint' } } })
   try {
     const tree = await rt.settle(20)
     const text = textOf(tree)
     assert.ok(text.includes('@ 派发'), 'dispatch hint')
     assert.ok(text.includes('指令写在 @ 之后'), 'command ordering hint')
     assert.ok(text.includes('已加入房间「发布计划」'), 'bound room title resolved in the component from events.poll')
+
+    // The selector's only input is the owner (`sessionId`); the bound-session
+    // set it reads is fed by the component's own events.poll.
+    const { selectPlaceholder, PLACEHOLDER_HINT } = rt.exports.__test
+    assert.equal(selectPlaceholder({ sessionId: 'sess-1' }), PLACEHOLDER_HINT, 'bound session elects the hint')
+    assert.equal(selectPlaceholder({ sessionId: 'sess-unbound' }), null, 'unbound session keeps the native placeholder')
+    // Leaving the room revokes it on the next poll.
+    delete mock.db.bindings['sess-1']
+    await new Promise(resolve => setTimeout(resolve, 5200))
+    assert.equal(selectPlaceholder({ sessionId: 'sess-1' }), null, 'hint revoked after the binding is gone')
   } finally { rt.unmount() }
 })
 
@@ -1558,6 +1595,13 @@ test('PluribusPanel: pairing — invite discovered, generate code, manual addres
     await rt.settle(30)
     assert.ok(mock.calls.some(c => c.method === 'lan.pairCode'))
     assert.ok(textOf(rt.tree).includes('222222'), 'generated code displayed')
+    // ...and the pairing QR code (inline SVG) with the URI and endpoints next to it.
+    const svg = findAll(rt.tree, n => n.type === 'svg' && n.props.className === 'pluribus-pair-qrcode')[0]
+    assert.ok(svg, 'pairing QR code rendered as inline SVG')
+    assert.equal(svg.props['aria-label'], 'pluribus://pair?host=192.168.50.174&port=8788&code=222222&deviceId=dev-self')
+    const pathEl = findAll(svg, n => n.type === 'path')[0]
+    assert.ok(pathEl && pathEl.props.d.startsWith('M'), 'dark modules drawn as one path')
+    assert.ok(textOf(rt.tree).includes('192.168.50.174:8788'), 'LAN endpoints listed next to the QR code')
     // manual pair: address + other code → lan.pair {host, port, code}
     const addr = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方地址（ip:端口）')[0]
     assert.ok(addr, 'manual address input')
@@ -1748,7 +1792,8 @@ test('PluribusPanel: destructive actions (kick member / unpair) require a second
     call = mock.calls.find(c => c.method === 'peer.remove')
     assert.ok(call, 'peer.remove called after confirm')
     assert.equal(call.payload.deviceId, 'peer-2')
-    assert.ok(mock.db.blocked.includes('peer-2'))
+    assert.equal(mock.db.blocked.includes('peer-2'), false, '解除配对不拉黑')
+    assert.equal(mock.db.peers.some(p => p.deviceId === 'peer-2'), false)
     // cancel path: arming then 取消 must not call
     const unpair2 = buttonsByText(rt.tree, '解除配对')
     if (unpair2.length) {
@@ -1758,6 +1803,52 @@ test('PluribusPanel: destructive actions (kick member / unpair) require a second
       await rt.settle()
       assert.equal(mock.calls.filter(c => c.method === 'peer.remove').length, 1, 'cancel disarms without calling')
     }
+
+    // 拉黑 is a separate two-step action on the remaining peer.
+    const winRow = findAll(rt.tree, n => n.type === 'div' && String(n.props.className) === 'pluribus-global-device' && textOf(n).includes('Windows'))[0]
+    assert.ok(winRow, 'Windows peer row')
+    const block = findAll(winRow, n => n.type === 'button' && textOf(n).trim() === '拉黑')
+    assert.equal(block.length, 1, 'block button rendered next to unpair')
+    block[0].props.onClick()
+    await rt.settle()
+    assert.equal(mock.calls.some(c => c.method === 'peer.block'), false, 'peer.block not sent on first click')
+    buttonsByText(rt.tree, '再点一次：拉黑')[0].props.onClick()
+    await rt.settle(30)
+    call = mock.calls.find(c => c.method === 'peer.block')
+    assert.ok(call, 'peer.block called after confirm')
+    assert.equal(call.payload.deviceId, 'peer-1')
+    assert.ok(mock.db.blocked.includes('peer-1'), '拉黑 writes the block list')
+    assert.equal(mock.db.peers.some(p => p.deviceId === 'peer-1'), false)
+    assert.ok(textOf(rt.tree).includes('已拉黑 1 台'), 'the blocked device moved to the blocked section')
+  } finally { rt.unmount() }
+})
+
+test('PluribusPanel: blocked devices get their own row with a 解除拉黑 button (the only way back)', async () => {
+  const mock = createMockHost({ blocked: ['peer-9', 'peer-8'] })
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    const text = textOf(rt.tree)
+    assert.ok(text.includes('已拉黑 2 台'), 'blocked count shown in the devices section')
+    assert.ok(text.includes('peer-9') && text.includes('peer-8'), 'blocked ids listed')
+    const buttons = buttonsByText(rt.tree, '解除拉黑')
+    assert.equal(buttons.length, 2, 'one unblock button per blocked device')
+    // unblocking is a single click (it only lifts a local block, nothing is destroyed)
+    buttons[0].props.onClick()
+    await rt.settle(30)
+    const call = mock.calls.find(c => c.method === 'peer.unblock')
+    assert.ok(call, 'peer.unblock called')
+    assert.equal(call.payload.deviceId, 'peer-9')
+    assert.equal(mock.db.blocked.includes('peer-9'), false, 'device is no longer blocked')
+    assert.equal(buttonsByText(rt.tree, '解除拉黑').length, 1, 'the unblocked row is gone after the poll')
+    // no blocked devices → no section at all
+    const clean = createMockHost()
+    const rt2 = mountSlot('main', { rpc: clean.rpc })
+    try {
+      await rt2.settle(30)
+      assert.equal(buttonsByText(rt2.tree, '解除拉黑').length, 0)
+      assert.equal(textOf(rt2.tree).includes('已拉黑'), false)
+    } finally { rt2.unmount() }
   } finally { rt.unmount() }
 })
 
@@ -1977,4 +2068,113 @@ test('v3 2.1: drafts live in separate state — applyPanelSnapshot carries no dr
   // snapshot arrays replace cleanly, no draft bleed
   assert.equal(next.rooms[0].title, 'Host title')
   assert.equal(next.groups[0].name, 'Host group')
+})
+
+// ---------------------------------------------------------------- QR encoder (inlined in client.js)
+
+// Golden vectors frozen from an independent build of the same encoder: each matrix was
+// rendered to a PNG and read back byte-for-byte by jsQR, ZXing (PURE_BARCODE) and Apple
+// Vision, and is module-identical to node-qrcode's output for the same input.
+// Canonical form: one char per module, row-major, '#' dark / '.' light, rows joined by '\n'
+// (no trailing newline), UTF-8, SHA-256.
+const QR_URI = 'pluribus://pair?host=192.168.5.5&port=8788&code=123456&deviceId=9a7522ac-e218-456c-86c3-aef611ba9aec'
+const QR_GOLDEN = [
+  { id: 'hello', text: 'HELLO', version: 1, size: 21, sha256: '956b61f34d0cde4dcef805bd28a2fb720b576915521805cb284f68546442b25f' },
+  { id: 'pluribus-uri', text: QR_URI, version: 6, size: 41, sha256: '77facd8b9b7dd470d47a4fd4f5b24a6e5515e85c2d3f0e2ba31ea33ba7402986' },
+  { id: 'ascii-200', text: QR_URI + '&name=Studio-MacBook-Pro&os=macOS-15.8&ts=1766558400&scope=local&note=pairing-request-please-confirm', version: 10, size: 57, sha256: '624166730c7642c9dc240d63c34113afdfb0a090892b5e11d648f5499118c4c7' },
+  { id: 'utf8-cjk', text: '配对 test ✓', version: 2, size: 25, sha256: '959890e953875d5c5c93ba6aef1ff64b6d7134c195a4877d3525428de984bfff' },
+  { id: 'utf8-astral', text: 'pair 🔗 ok', version: 1, size: 21, sha256: 'a133b3737765543e18a06c964e56cb158e12b561fd82c3b9d30590549ca74e49' },
+]
+const qrCanonical = (modules) => modules.map(row => row.map(d => (d ? '#' : '.')).join('')).join('\n')
+const qrDigest = (modules) => createHash('sha256').update(qrCanonical(modules), 'utf8').digest('hex')
+
+test('qrEncode: inlined encoder matches the decoder-verified golden vectors', () => {
+  const { qrEncode } = loadBundle().exports.__test
+  for (const g of QR_GOLDEN) {
+    const q = qrEncode(g.text)
+    assert.equal(q.version, g.version, `${g.id}: version`)
+    assert.equal(q.size, g.size, `${g.id}: size`)
+    assert.equal(q.size, 17 + 4 * q.version, `${g.id}: size formula`)
+    assert.equal(qrDigest(q.modules), g.sha256, `${g.id}: matrix`)
+  }
+  // Deterministic.
+  assert.equal(qrDigest(qrEncode(QR_URI).modules), qrDigest(qrEncode(QR_URI).modules))
+})
+
+test('qrEncode: structure (finders, timing, dark module, format info) and failure modes', () => {
+  const { qrEncode } = loadBundle().exports.__test
+  const q = qrEncode(QR_URI)
+  const m = q.modules
+  // Finder patterns: dark 7x7 ring with a dark 3x3 centre in three corners.
+  for (const [y0, x0] of [[0, 0], [0, q.size - 7], [q.size - 7, 0]]) {
+    for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) {
+      const ring = y === 0 || y === 6 || x === 0 || x === 6
+      const centre = y >= 2 && y <= 4 && x >= 2 && x <= 4
+      assert.equal(m[y0 + y][x0 + x], ring || centre, `finder ${y0},${x0} module ${y},${x}`)
+    }
+  }
+  // Timing patterns alternate on row 6 / column 6.
+  for (let i = 8; i < q.size - 8; i++) {
+    assert.equal(m[6][i], i % 2 === 0, `timing row ${i}`)
+    assert.equal(m[i][6], i % 2 === 0, `timing col ${i}`)
+  }
+  // Dark module.
+  assert.equal(m[q.size - 8][8], true)
+  // Format information: EC level M (bits 00) + mask id, BCH(15,5), XOR 0x5412 — both copies agree.
+  const readFormat = () => {
+    let a = 0
+    for (let i = 0; i < 15; i++) {
+      const row = i < 6 ? i : i < 8 ? i + 1 : q.size - 15 + i
+      a |= (m[row][8] ? 1 : 0) << i
+    }
+    return a
+  }
+  const readFormat2 = () => {
+    let b = 0
+    for (let i = 0; i < 15; i++) {
+      const col = i < 8 ? q.size - 1 - i : i < 9 ? 7 : 14 - i
+      b |= (m[8][col] ? 1 : 0) << i
+    }
+    return b
+  }
+  const f1 = readFormat()
+  assert.equal(f1, readFormat2(), 'both format-info copies are identical')
+  assert.equal((f1 ^ 0x5412) >>> 13, 0b00, 'EC level M')
+  assert.ok((f1 ^ 0x5412) >>> 10 <= 0b111, 'mask id in range')
+  // A real pairing URI is far below the level-M capacity; nonsense input throws.
+  // (The bundle runs in a vm realm, so match on the error name, not the prototype.)
+  assert.throws(() => qrEncode(42), { name: 'TypeError' })
+  assert.throws(() => qrEncode('x'.repeat(3000)), { name: 'RangeError' })
+})
+
+test('qrMatrixSvg: renders dark modules as one path inside a 4-module quiet zone', () => {
+  const { qrEncode, qrMatrixSvg } = loadBundle().exports.__test
+  const uri = QR_URI
+  const svg = qrMatrixSvg(uri)
+  const q = qrEncode(uri)
+  const total = q.size + 8
+  assert.equal(svg.type, 'svg')
+  assert.equal(svg.props.viewBox, `0 0 ${total} ${total}`)
+  assert.equal(svg.props['aria-label'], uri)
+  assert.equal(svg.props.shapeRendering, 'crispEdges')
+  const rect = svg.props.children[0]
+  assert.deepEqual({ w: rect.props.width, h: rect.props.height, fill: rect.props.fill }, { w: total, h: total, fill: '#fff' })
+  const path = svg.props.children[1]
+  assert.equal(path.props.fill, '#000')
+  // Every dark module is covered exactly once, and nothing is drawn in the quiet zone.
+  const covered = new Set()
+  for (const m of path.props.d.matchAll(/M(\d+) (\d+)h(\d+)v1h-\3z/g)) {
+    const x = Number(m[1]), y = Number(m[2]), w = Number(m[3])
+    assert.ok(x >= 4 && y >= 4 && x + w <= q.size + 4 && y <= q.size + 3, `run ${m[0]} stays inside the symbol`)
+    for (let i = 0; i < w; i++) covered.add(`${x + i - 4},${y - 4}`)
+  }
+  let dark = 0
+  for (let y = 0; y < q.size; y++) for (let x = 0; x < q.size; x++) {
+    if (!q.modules[y][x]) continue
+    dark++
+    assert.ok(covered.has(`${x},${y}`), `dark module ${x},${y} is drawn`)
+  }
+  assert.equal(covered.size, dark, 'no module is drawn twice')
+  // Unencodable text degrades to null (the address + code text is still shown).
+  assert.equal(qrMatrixSvg('x'.repeat(3000)), null)
 })

@@ -10,7 +10,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -1387,4 +1387,193 @@ test('0.9 收到对端默认房间的 room.invite 后保留 default 标记（同
   assert.equal(core.room('room-default').default, true)
   assert.equal(core.room('room-default').members.some(m => m.deviceId === 'p1'), true)
   assert.equal(core.rooms().length, 1)
+})
+
+// ---------------------------------------------------------------------------
+// 离线设备不再显示 LAN（持久化的 lan/transport 只是上一次运行的痕迹）
+// ---------------------------------------------------------------------------
+
+test('describeDevice/peers()：没有活的 LAN 连接就不算 LAN，离线设备是「离线」', async (t) => {
+  const { core } = await startCore(t)
+  core.ensurePeerCard('p1', { name: 'Alpha', lanEndpoints: [{ host: '10.0.0.1', port: 8788 }] })
+  // A stale flag pair, as persisted by a run whose LAN socket died with the process.
+  core.state.peers.p1.lan = true
+  core.state.peers.p1.transport = 'lan'
+  core.state.peers.p1.lastSeen = Date.now() - 10 * 60 * 1000
+  core.lan = { isConnected: () => false }
+
+  assert.equal(core.onlineOf(core.state.peers.p1), false)
+  assert.equal(core.describeDevice('p1').transport, '离线', 'stale lan flag must not announce LAN')
+  const stale = core.peers().find(p => p.deviceId === 'p1')
+  assert.equal(stale.lan, false)
+  assert.equal(stale.transport, 'offline')
+  assert.equal(stale.online, false)
+
+  // A live socket is what makes it LAN, even without the persisted flag.
+  core.state.peers.p1.lan = true
+  core.state.peers.p1.transport = 'lan'
+  core.state.peers.p1.lastSeen = Date.now()
+  core.lan = { isConnected: id => id === 'p1' }
+  assert.equal(core.describeDevice('p1').transport, 'LAN')
+  const live = core.peers().find(p => p.deviceId === 'p1')
+  assert.equal(live.lan, true)
+  assert.equal(live.transport, 'lan')
+
+  // Reachable only through the relay → 中继; unknown peer → 离线.
+  core.lan = { isConnected: () => false }
+  core.state.peers.p1.transport = 'relay'
+  assert.equal(core.describeDevice('p1').transport, '中继')
+  assert.equal(core.describeDevice('nobody').transport, '离线')
+})
+
+test('start()：从 state 载入的 peer 不带着上一次运行的 lan/transport 启动', async (t) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pluribus-stale-lan-'))
+  process.env.DSH_HOME = home
+  mkdirSync(path.join(home, 'storages', 'pluribus'), { recursive: true })
+  writeFileSync(path.join(home, 'storages', 'pluribus', 'state.json'), JSON.stringify({
+    deviceId: 'dev-1', deviceName: 'Stale', rooms: {}, messages: {}, bindings: {}, outbox: [],
+    peers: {
+      p1: { deviceId: 'p1', name: 'Alpha', lan: true, transport: 'lan', lastSeen: Date.now() - 60_000 },
+      p2: { deviceId: 'p2', name: 'Beta', transport: 'relay', lastSeen: Date.now() - 60_000 },
+    },
+  }))
+  const ctx = { get: () => undefined, effect: fn => fn(), on: () => () => {}, agents: { get: () => undefined }, sessions: { get: () => undefined } }
+  const core = new PluribusCore(ctx, { deviceName: 'Stale', lan: false }, { warn() {} })
+  t.after(() => { core.stop(); try { rmSync(home, { recursive: true, force: true }) } catch { /* ignore */ } })
+  await core.start()
+
+  assert.equal(core.state.peers.p1.lan, false, 'persisted lan flag is reset at startup')
+  assert.equal(core.state.peers.p1.transport, 'offline', 'persisted LAN transport is reset at startup')
+  assert.equal(core.state.peers.p2.transport, 'relay', 'a relay hint is kept')
+  assert.equal(core.describeDevice('p1').transport, '离线')
+  // The peer is still known, only unconnected.
+  assert.deepEqual(core.peers().map(p => p.deviceId).sort(), ['p1', 'p2'])
+})
+
+test('relay welcome/devices 整表替换 peers 时，保留仍有活 LAN 连接的 peer 的 lan 标记', async (t) => {
+  const { core } = await startCore(t)
+  core.ensurePeerCard('p1', { name: 'Alpha' })
+  core.lan = { isConnected: id => id === 'p1' }
+  core.onLanState('p1', true)
+  assert.equal(core.peers().find(p => p.deviceId === 'p1').transport, 'lan')
+
+  // The relay directory describes devices, not our sockets.
+  await core.onRelayFrame({ type: RELAY.welcome, protocol: 1, peers: { p1: { deviceId: 'p1', name: 'Alpha' }, p2: { deviceId: 'p2', name: 'Beta' } } })
+  assert.equal(core.state.peers.p1.lan, true, 'live LAN socket survives the snapshot')
+  assert.equal(core.peers().find(p => p.deviceId === 'p1').transport, 'lan')
+  assert.equal(core.peers().find(p => p.deviceId === 'p1').online, true)
+  // A peer with no socket is untouched by the carry-over.
+  assert.equal(core.state.peers.p2.lan, undefined)
+  assert.equal(core.peers().find(p => p.deviceId === 'p2').transport, 'offline')
+
+  // Same for a `devices` push.
+  await core.onRelayFrame({ type: RELAY.devices, peers: { p1: { deviceId: 'p1', name: 'Alpha' } } })
+  assert.equal(core.peers().find(p => p.deviceId === 'p1').transport, 'lan')
+
+  // Once the socket is gone the next snapshot must not resurrect LAN.
+  core.lan = { isConnected: () => false }
+  await core.onRelayFrame({ type: RELAY.devices, peers: { p1: { deviceId: 'p1', name: 'Alpha' } } })
+  assert.equal(core.state.peers.p1.lan, undefined)
+  assert.equal(core.peers().find(p => p.deviceId === 'p1').transport, 'offline')
+})
+
+// ------------------------------------------------------------------ room ownership
+
+test('room.invite 带 createdBy/createdAt：被邀请方能学到房主，不会变成无主房间', async (t) => {
+  const { core, events } = await startCore(t)
+  const room = core.createRoom({ title: 'R', members: ['p1'] })
+  const invite = framesOfType(core, FRAME.roomInvite).find(f => f.to === 'p1')
+  assert.ok(invite, 'p1 was invited')
+  assert.equal(invite.room.createdBy, core.deviceId, 'invite carries the owner')
+  assert.equal(typeof invite.room.createdAt, 'number')
+
+  // A second device adopting that payload knows who owns it.
+  const { core: b } = await startCore(t)
+  await b.onPeerFrame('p1', { type: FRAME.roomInvite, room: invite.room, from: { deviceId: core.deviceId, name: 'A' } })
+  const adopted = b.room(room.id)
+  assert.equal(adopted.createdBy, core.deviceId)
+  assert.equal(adopted.members.find(m => m.deviceId === b.deviceId).role, 'member')
+  assert.equal(b.isRoomOwner(adopted), false, 'a member of a real owner\'s room is not the owner')
+  assert.throws(() => b.deleteRoom({ roomId: room.id }), /only the room owner/)
+})
+
+test('无主房间（老版本 invite 丢了 createdBy）可以被本机成员删除/管理', async (t) => {
+  const { core } = await startCore(t)
+  // Exactly the live state that could not be deleted: createdBy empty, self is a plain member.
+  core.state.rooms['room-legacy'] = {
+    id: 'room-legacy', title: 'test', goal: '', createdBy: '', createdAt: 1797942971447,
+    members: [{ deviceId: core.deviceId, name: 'DSH Device', role: 'member' }],
+    bindings: [], lastSeq: 6,
+  }
+  core.state.messages['room-legacy'] = [{ id: 'm1', seq: 1, text: 'x' }]
+  core.state.bindings.s1 = { roomId: 'room-legacy', mergeCursor: 0 }
+  assert.equal(core.isRoomOwner(core.room('room-legacy')), true, 'ownerless room: any member may manage it')
+  assert.deepEqual(core.deleteRoom({ roomId: 'room-legacy' }), { ok: true })
+  assert.equal(core.room('room-legacy'), undefined)
+  assert.equal(core.state.messages['room-legacy'], undefined)
+  assert.equal(core.state.bindings.s1, undefined)
+
+  // A room with a real, different owner stays protected.
+  core.state.rooms['room-owned'] = {
+    id: 'room-owned', title: 'owned', goal: '', createdBy: 'p9', createdAt: 1,
+    members: [{ deviceId: 'p9', role: 'owner' }, { deviceId: core.deviceId, role: 'member' }],
+    bindings: [], lastSeq: 0,
+  }
+  assert.equal(core.isRoomOwner(core.room('room-owned')), false)
+  assert.throws(() => core.deleteRoom({ roomId: 'room-owned' }), /only the room owner/)
+
+  // ...and so does one whose only owner is another device, even with createdBy empty.
+  core.state.rooms['room-remote-owner'] = {
+    id: 'room-remote-owner', title: 'remote', goal: '', createdBy: '', createdAt: 1,
+    members: [{ deviceId: 'p9', role: 'owner' }, { deviceId: core.deviceId, role: 'member' }],
+    bindings: [], lastSeq: 0,
+  }
+  assert.equal(core.isRoomOwner(core.room('room-remote-owner')), false, 'a room owned by someone else is not ownerless')
+  assert.throws(() => core.deleteRoom({ roomId: 'room-remote-owner' }), /only the room owner/)
+})
+
+test('acceptInvite：已有无主房间被新 invite 补上 createdBy 后，本机不再是「可管理」', async (t) => {
+  const { core } = await startCore(t)
+  core.state.rooms['r1'] = {
+    id: 'r1', title: 'old', goal: '', createdBy: '', createdAt: 1,
+    members: [{ deviceId: core.deviceId, role: 'member' }], bindings: [], lastSeq: 0,
+  }
+  assert.equal(core.isRoomOwner(core.room('r1')), true)
+  core.acceptInvite({ id: 'r1', title: 'new', goal: '', createdBy: 'p9', createdAt: 2, members: [{ deviceId: 'p9', role: 'owner' }, { deviceId: core.deviceId, role: 'member' }] })
+  assert.equal(core.room('r1').createdBy, 'p9', 'owner learned from the newer invite')
+  assert.equal(core.room('r1').title, 'new')
+  assert.equal(core.isRoomOwner(core.room('r1')), false)
+})
+
+test('无主房间的远端管理指令只接受房间成员（不再接受任何设备）', async (t) => {
+  const { core } = await startCore(t)
+  core.ensurePeerCard('p1', { name: 'P1' })
+  core.ensurePeerCard('outsider', { name: 'Outsider' })
+  core.state.rooms['r-ownerless'] = {
+    id: 'r-ownerless', title: '无主', goal: '', createdBy: '', createdAt: 1,
+    members: [{ deviceId: 'p1', role: 'member' }, { deviceId: core.deviceId, role: 'member' }],
+    bindings: [], lastSeq: 0,
+  }
+  core.state.rooms['r-owned'] = {
+    id: 'r-owned', title: '有主', goal: '', createdBy: 'p1', createdAt: 1,
+    members: [{ deviceId: 'p1', role: 'owner' }, { deviceId: core.deviceId, role: 'member' }],
+    bindings: [], lastSeq: 0,
+  }
+
+  // A non-member must not be able to delete an ownerless room.
+  await core.onPeerFrame('outsider', { type: FRAME.roomDeleted, roomId: 'r-ownerless', by: 'outsider' })
+  assert.ok(core.room('r-ownerless'), 'outsider cannot delete an ownerless room')
+  // ...nor remove its members.
+  await core.onPeerFrame('outsider', { type: FRAME.roomMemberRemoved, roomId: 'r-ownerless', deviceId: 'p1', by: 'outsider' })
+  assert.equal(core.room('r-ownerless').members.some(m => m.deviceId === 'p1'), true)
+
+  // A member may (that is the whole point: nobody is left to own it).
+  await core.onPeerFrame('p1', { type: FRAME.roomDeleted, roomId: 'r-ownerless', by: 'p1' })
+  assert.equal(core.room('r-ownerless'), undefined)
+
+  // A room with a real owner still only answers to that owner.
+  await core.onPeerFrame('outsider', { type: FRAME.roomDeleted, roomId: 'r-owned', by: 'outsider' })
+  assert.ok(core.room('r-owned'))
+  await core.onPeerFrame('p1', { type: FRAME.roomDeleted, roomId: 'r-owned', by: 'p1' })
+  assert.equal(core.room('r-owned'), undefined)
 })

@@ -39,6 +39,18 @@ test('lan.pairCode / lan.pair RPC routes work and validate input', async (t) => 
   const code = await call('lan.pairCode', {})
   assert.equal(code.result.ok, true)
   assert.match(String(code.result.value.code), /^\d{6}$/)
+  // The same call hands back what the UI needs to render the pairing QR code.
+  const info = code.result.value
+  assert.equal(info.port, port)
+  assert.equal(info.deviceId, core.deviceId)
+  assert.ok(Array.isArray(info.endpoints) && info.endpoints.length > 0, 'LAN endpoints listed')
+  assert.ok(info.expiresAt > Date.now(), 'expiry is in the future')
+  assert.match(info.uri, /^pluribus:\/\/pair\?/)
+  const q = new URLSearchParams(info.uri.slice('pluribus://pair?'.length))
+  assert.equal(q.get('code'), info.code)
+  assert.equal(q.get('port'), String(port))
+  assert.equal(q.get('deviceId'), core.deviceId)
+  assert.ok(info.endpoints.includes(`${q.get('host')}:${port}`), 'QR host is one of our LAN addresses')
   const ok = await call('lan.pair', { host: '127.0.0.1', port: port + 100, code: code.result.value.code })
   assert.equal(ok.result.ok, true)
   // pairViaLan now resolves to a Promise<boolean> (0.5): the dial fails when nobody is listening there.

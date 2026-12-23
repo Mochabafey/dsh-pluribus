@@ -38,6 +38,7 @@ export const FRAME = {
   roomDeleted: 'room.deleted',
   roomMemberRemoved: 'room.memberRemoved',
   peerBlocked: 'peer.blocked',
+  peerRemoved: 'peer.removed',
 }
 
 /** Message kinds inside a room. */
@@ -63,6 +64,42 @@ export const TASK = {
 export function newId(prefix = '') {
   const rand = Math.random().toString(36).slice(2, 10)
   return `${prefix}${Date.now().toString(36)}-${rand}`
+}
+
+export const PAIR_URI_PREFIX = 'pluribus://pair'
+
+/** Build the `pluribus://pair?host=…&port=…&code=…&deviceId=…` URI ("" without a host). */
+export function pairUri({ host, port, code, deviceId } = {}) {
+  const h = String(host || '').trim()
+  if (!h) return ''
+  const params = new URLSearchParams()
+  params.set('host', h)
+  params.set('port', String(Number(port) || 0))
+  if (code) params.set('code', String(code))
+  if (deviceId) params.set('deviceId', String(deviceId))
+  return `${PAIR_URI_PREFIX}?${params.toString()}`
+}
+
+/** Parse a `pluribus://pair?...` URI (or the bare query) → { host, port, code, deviceId } | null. */
+export function parsePairUri(uri) {
+  const raw = String(uri || '').trim()
+  if (!raw) return null
+  let query = ''
+  if (raw.startsWith(PAIR_URI_PREFIX)) query = raw.slice(PAIR_URI_PREFIX.length).replace(/^\?/, '')
+  else if (raw.startsWith('?')) query = raw.slice(1)
+  else if (raw.includes('host=') && raw.includes('port=')) query = raw.replace(/^.*?\?/, '')
+  else return null
+  let params
+  try { params = new URLSearchParams(query) } catch { return null }
+  const host = String(params.get('host') || '').trim()
+  const port = Number(params.get('port'))
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  return {
+    host,
+    port,
+    code: String(params.get('code') || '').trim(),
+    deviceId: String(params.get('deviceId') || '').trim(),
+  }
 }
 
 export function now() {

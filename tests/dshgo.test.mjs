@@ -116,6 +116,14 @@ function fakeCore() {
     newLanPairCode: () => { core.state.lanPairCode = '654321'; return '654321' },
     invitePair: () => ({ inviteId: 'inv-1' }),
     removePeer: () => ({ ok: true }),
+    blockDevice: ({ deviceId }) => {
+      core.state.blocked = [...(core.state.blocked || []), deviceId]
+      return { ok: true, blocked: true }
+    },
+    unblockPeer: ({ deviceId }) => {
+      core.state.blocked = (core.state.blocked || []).filter(id => id !== deviceId)
+      return { ok: true, unblocked: true }
+    },
     createGroup: ({ name, memberDeviceIds }) => ({ id: 'g2', name, memberDeviceIds }),
     deleteGroup: () => ({ ok: true }),
     createRoom: ({ title }) => ({ id: 'r2', title }),
@@ -124,7 +132,7 @@ function fakeCore() {
     respondPairInvite: async () => ({ ok: true }),
     pairViaLan: async () => true,
   }
-  for (const name of ['newLanPairCode', 'invitePair', 'removePeer', 'createGroup', 'deleteGroup', 'createRoom', 'deleteRoom', 'kickMember', 'respondPairInvite', 'pairViaLan']) {
+  for (const name of ['newLanPairCode', 'invitePair', 'removePeer', 'blockDevice', 'unblockPeer', 'createGroup', 'deleteGroup', 'createRoom', 'deleteRoom', 'kickMember', 'respondPairInvite', 'pairViaLan']) {
     const fn = core[name]
     core[name] = (...args) => { calls.push({ name, args }); return fn(...args) }
   }
@@ -418,6 +426,72 @@ test('dshGo actions: invitePair / removeDevice / group CRUD / room CRUD', (t) =>
 
   def.actions.kickMember({}, { value: { roomId: 'r1', deviceId: 'p1' } })
   assert.deepEqual(core.calls.at(-1), { name: 'kickMember', args: [{ roomId: 'r1', deviceId: 'p1' }] })
+})
+
+test('dshGo: blocked devices are listed with an unblock action (the only way back on a phone)', (t) => {
+  const { core, def } = setupFake(t)
+  // Nothing blocked → no blocked list in either view.
+  assert.equal(JSON.stringify(def.view({}, V2_CAPS)).includes('data.blocked'), false)
+  assert.equal(JSON.stringify(def.view({}, { locale: 'zh' })).includes('data.blocked'), false)
+
+  core.state.blocked = ['p9']
+  for (const caps of [V2_CAPS, { locale: 'zh' }, { locale: 'en' }]) {
+    const view = def.view({}, caps)
+    assert.ok(JSON.stringify(view).includes('data.blocked'), 'blocked list appears once something is blocked')
+    assert.ok(viewStats(view).nodes <= 120, 'still within the node budget')
+  }
+
+  let snap
+  const cancel = def.data({}, (d) => { snap = d })
+  assert.deepEqual(JSON.parse(JSON.stringify(snap.blocked)), [{ title: 'p9', subtitle: '已拉黑/blocked', action: { id: 'unblockDevice', args: { deviceId: 'p9' } } }])
+  assert.equal(snap.counts.blocked, 1)
+  cancel()
+
+  const out = def.actions.unblockDevice({}, { value: { deviceId: 'p9' } })
+  assert.deepEqual(core.calls.at(-1), { name: 'unblockPeer', args: [{ deviceId: 'p9' }] })
+  assert.equal(out.refresh, true)
+  assert.deepEqual(core.state.blocked, [], 'the device is no longer blocked')
+  // missing args → toast only
+  const before = core.calls.length
+  assert.ok(def.actions.unblockDevice({}, {}).toast)
+  assert.equal(core.calls.length, before)
+})
+
+test('dshGo: 解除配对 and 拉黑 are separate actions on a phone', (t) => {
+  const { core, def } = setupFake(t)
+  core.listDevices = () => [
+    { deviceId: 'self-id', name: 'GoPhone', self: true, online: true, transport: 'self' },
+    { deviceId: 'p1', name: 'Peer', online: false, transport: 'offline' },
+  ]
+  // 解除配对 on the device row → core.removePeer, nothing blocked.
+  const unpaired = def.actions.removeDevice({}, { value: { deviceId: 'p1' } })
+  assert.deepEqual(core.calls.at(-1), { name: 'removePeer', args: [{ deviceId: 'p1' }] })
+  assert.equal(unpaired.refresh, true)
+  assert.deepEqual(core.state.blocked || [], [], '解除配对不拉黑')
+
+  // 拉黑 has its own row and calls core.blockDevice.
+  let snap
+  const cancel = def.data({}, (d) => { snap = d })
+  assert.deepEqual(JSON.parse(JSON.stringify(snap.blockables)), [{
+    title: '拉黑 Peer', subtitle: '拉黑后对方无法再配对/Block: it cannot pair again',
+    action: { id: 'blockDevice', args: { deviceId: 'p1' } },
+  }])
+  cancel()
+  const blocked = def.actions.blockDevice({}, { value: { deviceId: 'p1' } })
+  assert.deepEqual(core.calls.at(-1), { name: 'blockDevice', args: [{ deviceId: 'p1' }] })
+  assert.equal(blocked.refresh, true)
+  assert.deepEqual(core.state.blocked, ['p1'])
+  const before = core.calls.length
+  assert.ok(def.actions.blockDevice({}, {}).toast)
+  assert.equal(core.calls.length, before)
+
+  // The block list shows up in both views and stays inside the node budget.
+  for (const caps of [V2_CAPS, { locale: 'zh' }, { locale: 'en' }]) {
+    const view = def.view({}, caps)
+    assert.ok(JSON.stringify(view).includes('data.blockables'))
+    assert.ok(JSON.stringify(view).includes('data.blocked'))
+    assert.ok(viewStats(view).nodes <= 120, 'still within the node budget')
+  }
 })
 
 test('dshGo actions: missing args → toast, no core call', (t) => {

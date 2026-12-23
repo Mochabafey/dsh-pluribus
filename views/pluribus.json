@@ -19,7 +19,7 @@
     {
       "type": "callout",
       "tone": "info",
-      "text": "配对：对方在「同乐者 → 配对」输入本机地址和配对码；或在局域网发现列表里邀请。 QR 扫码需要 bridge 摄像头能力，当前构建未提供，已降级为地址 + 配对码文本。 Pairing: on the other device use Pluribus → Pairing with this address and code, or invite from the nearby list. QR scanning needs a bridge camera capability, which current builds do not offer, so it degrades to address + code text."
+      "text": "配对：对方在「同乐者 → 配对」扫本机二维码，或输入本机地址和配对码；也可在局域网发现列表里邀请。 扫码需要 bridge 摄像头能力，当前构建未提供，所以这里只显示地址 + 配对码文本。 Pairing: on the other device scan this device's QR code in Pluribus → Pairing, or type this address and code; you can also invite from the nearby list. Scanning needs a bridge camera capability, which current builds do not offer, so here it degrades to address + code text."
     },
     {
       "type": "text",

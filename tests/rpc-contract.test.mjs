@@ -199,20 +199,72 @@ test('RPC：room.delete / room.kick / peer.remove 生效并广播', async (t) =>
   const self = await rpc('room.kick', { roomId: room2.id, deviceId: core.deviceId })
   assert.equal(self.result.ok, false)
 
-  // peer.remove → blocked + peer/rooms/groups cleaned, answered with {ok:true}.
+  // peer.remove → 解除配对: peer/rooms/groups cleaned, NOT blocked.
   core.state.groups['g-1'] = { id: 'g-1', name: 'G', memberDeviceIds: ['peer-1', 'peer-2'], createdBy: core.deviceId, updatedAt: 1, rev: 1 }
   const removed = await rpc('peer.remove', { deviceId: 'peer-1' })
-  assert.deepEqual(removed.result, { ok: true, value: { ok: true } })
+  assert.deepEqual(removed.result, { ok: true, value: { ok: true, blocked: false } })
   assert.equal(core.state.peers['peer-1'], undefined)
-  assert.equal(core.isBlocked('peer-1'), true)
+  assert.equal(core.isBlocked('peer-1'), false, '解除配对不拉黑')
   assert.equal(core.state.groups['g-1'].memberDeviceIds.includes('peer-1'), false)
   assert.equal(core.room(room2.id).members.some(m => m.deviceId === 'peer-1'), false)
   const poll = await rpc('events.poll', {})
-  assert.ok(poll.result.value.blocked.includes('peer-1'))
+  assert.equal(poll.result.value.blocked.includes('peer-1'), false)
   assert.equal(poll.result.value.peers.some(p => p.deviceId === 'peer-1'), false)
 
   // removing an unknown/own device is rejected.
   assert.equal((await rpc('peer.remove', { deviceId: core.deviceId })).result.ok, false)
+})
+
+test('RPC：peer.block 拉黑（移除 + 拉黑 + 广播 peer.blocked）；peer.remove 只解除配对', async (t) => {
+  const { core, rpc } = await startHost(t)
+  core.ensurePeerCard('peer-1', { name: 'Alpha' })
+  core.ensurePeerCard('peer-2', { name: 'Beta' })
+  const room = (await rpc('rooms.create', { title: 'R', members: ['peer-1', 'peer-2'] })).result.value
+
+  const blocked = await rpc('peer.block', { deviceId: 'peer-1' })
+  assert.deepEqual(blocked.result, { ok: true, value: { ok: true, blocked: true } })
+  assert.equal(core.isBlocked('peer-1'), true)
+  assert.equal(core.state.peers['peer-1'], undefined)
+  assert.equal(core.room(room.id).members.some(m => m.deviceId === 'peer-1'), false)
+  assert.equal(core.acceptLanHello('peer-1', { name: 'Alpha' }), false, 'blocked device cannot pair')
+  // The remaining peer is told, so its directory drops the blocked device too.
+  assert.equal(core.state.outbox.some(i => i.to === 'peer-2' && i.frame?.type === 'peer.blocked'), true)
+  // The blocked device itself is not told (it is no longer a peer).
+  assert.equal(core.state.outbox.some(i => i.to === 'peer-1'), false)
+
+  assert.equal((await rpc('peer.block', { deviceId: core.deviceId })).result.ok, false)
+  assert.equal((await rpc('peer.block', { deviceId: '' })).result.ok, false)
+})
+
+test('RPC：peer.unblock 解除拉黑（本地生效、可重新配对、房间成员不恢复）', async (t) => {
+  const { core, rpc } = await startHost(t)
+  core.ensurePeerCard('peer-1', { name: 'Alpha' })
+  const room = (await rpc('rooms.create', { title: 'R', members: ['peer-1'] })).result.value
+
+  // 拉黑 = 移除 + 拉黑
+  assert.equal((await rpc('peer.block', { deviceId: 'peer-1' })).result.ok, true)
+  assert.equal(core.isBlocked('peer-1'), true)
+  assert.equal(core.acceptLanHello('peer-1', { name: 'Alpha' }), false, 'blocked device cannot pair')
+  assert.ok((await rpc('events.poll', {})).result.value.blocked.includes('peer-1'))
+
+  // 解除拉黑 → 可重新握手；peer 卡与房间成员不会自动恢复（要重新配对）
+  const unblocked = await rpc('peer.unblock', { deviceId: 'peer-1' })
+  assert.deepEqual(unblocked.result, { ok: true, value: { ok: true, unblocked: true } })
+  assert.equal(core.isBlocked('peer-1'), false)
+  assert.equal((await rpc('events.poll', {})).result.value.blocked.includes('peer-1'), false)
+  assert.equal(core.state.peers['peer-1'], undefined, 'peer card is not resurrected')
+  assert.equal(core.room(room.id).members.some(m => m.deviceId === 'peer-1'), false, 'room membership is not restored')
+
+  // 解除后 relay 快照不再过滤它
+  await core.onRelayFrame({ type: 'welcome', protocol: 1, peers: { 'peer-1': { deviceId: 'peer-1', name: 'Alpha' } } })
+  assert.equal(core.state.peers['peer-1']?.name, 'Alpha')
+
+  // 幂等：再解除一次（已不在名单里）→ unblocked:false，不报错
+  const again = await rpc('peer.unblock', { deviceId: 'peer-1' })
+  assert.deepEqual(again.result, { ok: true, value: { ok: true, unblocked: false } })
+  // 未知/本机 id 被拒绝
+  assert.equal((await rpc('peer.unblock', { deviceId: '' })).result.ok, false)
+  assert.equal((await rpc('peer.unblock', { deviceId: core.deviceId })).result.ok, false)
 })
 
 test('RPC：pair.invite / pair.invites / pair.respond 走 discovery + lan connect stub', async (t) => {

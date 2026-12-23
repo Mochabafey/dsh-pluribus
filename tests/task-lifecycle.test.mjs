@@ -732,7 +732,14 @@ function makeRichHarness({ policy = 'auto', settings = {} } = {}) {
     calls: [],
     defs: new Map(),
     find(agent, name) { return this.defs.get(name) },
-    async execute(agent, line) { this.calls.push({ type: 'execute', line }); return { kind: 'success', text: `executed ${line}` } },
+    // Mirrors DSH's real commands.execute: it reads `signal.aborted` before
+    // anything else (so a missing signal throws TypeError) and settles as
+    // { commandId, result } rather than a bare CommandResult.
+    async execute(agent, line, attachments, signal) {
+      if (signal.aborted) throw new Error('command aborted')
+      this.calls.push({ type: 'execute', line })
+      return { commandId: `cmd-${this.calls.length}`, result: { kind: 'success', text: `executed ${line}` } }
+    },
   }
   core.state.settings = { ...core.state.settings, ...settings }
   return harness
@@ -952,6 +959,20 @@ test('1.5 dispatch：白名单指令静默 handler（不产生 command/run）；
   await waitFor(() => commands.calls.length === 1, { label: 'logged execute' })
   assert.equal(commands.calls[0].line, '/goal 再做一个')
   assert.equal(commands.calls[0].type, 'execute')
+  // The real registry reads `signal.aborted` first: a missing signal used to
+  // make every logged command fail with TypeError. The { commandId, result }
+  // envelope must be unwrapped into the task result.
+  const loggedTask = core.state.tasks[logged.taskIds[0]]
+  await waitFor(() => loggedTask.status === TASK.done, { label: 'logged command task done' })
+  assert.equal(loggedTask.error, undefined, 'logged command did not fail')
+  assert.equal(loggedTask.result.text, 'executed /goal 再做一个')
+  // A registry that resolves to nothing must not be reported as executed.
+  commands.execute = async () => undefined
+  const empty = await core.dispatch({ roomId: room.id, text: `@${core.deviceName} /goal 空的`, sessionId: 's1' })
+  const emptyTask = core.state.tasks[empty.taskIds[0]]
+  await waitFor(() => emptyTask.status === TASK.failed, { label: 'empty execute result → failed' })
+  assert.equal(emptyTask.error.code, 'task/command-failed')
+  assert.match(emptyTask.error.message, /未返回有效结果/)
 })
 
 test('1.5 链深上限：depth >= maxChainDepth 不派发任何任务', async (t) => {
@@ -1167,7 +1188,7 @@ test('2.2 kickMember：owner only；移除成员/绑定；广播 room.memberRemo
   assert.equal(a.roomMessages(ra.id).some(m => m.id === 'late'), false, '被踢成员消息被丢弃')
 })
 
-test('2.2 removePeer + blocked：断 LAN、移出 peers/房间/分组、写 blocked、广播 peer.blocked、各入口过滤', async (t) => {
+test('2.2 blockDevice：断 LAN、移出 peers/房间/分组、写 blocked、广播 peer.blocked、各入口过滤', async (t) => {
   const { core } = makeRichHarness()
   await core.start()
   core.ensurePeerCard('p1', { name: 'P1' })
@@ -1176,7 +1197,7 @@ test('2.2 removePeer + blocked：断 LAN、移出 peers/房间/分组、写 bloc
   const g = core.createGroup({ name: 'G', memberDeviceIds: ['p1', 'p2'] })
   let closed = 0
   core.lan = { conns: new Map([['p1', { close() { closed += 1 } }]]), isConnected: () => false }
-  core.removePeer({ deviceId: 'p1' })
+  core.blockDevice({ deviceId: 'p1' })
   assert.equal(closed, 1, 'LAN conn closed')
   assert.equal(core.state.peers.p1, undefined)
   assert.equal(core.state.blocked.includes('p1'), true)
@@ -1203,6 +1224,45 @@ test('2.2 removePeer + blocked：断 LAN、移出 peers/房间/分组、写 bloc
   await b.onPeerFrame('p2', { type: FRAME.peerBlocked, deviceId: b.deviceId })
   assert.equal(b.state.blocked.includes('p2'), true)
   assert.equal(b.state.peers.p2, undefined)
+})
+
+test('2.2 removePeer = 解除配对：清理 + 通知对方 peer.removed，但不拉黑、可重新握手', async (t) => {
+  const { core } = makeRichHarness()
+  await core.start()
+  core.ensurePeerCard('p1', { name: 'P1' })
+  core.ensurePeerCard('p2', { name: 'P2' })
+  const room = core.createRoom({ title: 'R', members: ['p1', 'p2'] })
+  const g = core.createGroup({ name: 'G', memberDeviceIds: ['p1', 'p2'] })
+  const out = core.removePeer({ deviceId: 'p1' })
+  assert.deepEqual(out, { ok: true, blocked: false })
+  assert.equal(core.isBlocked('p1'), false, '解除配对不写黑名单')
+  assert.equal(core.state.peers.p1, undefined)
+  assert.equal(room.members.some(m => m.deviceId === 'p1'), false)
+  assert.equal(core.state.groups[g.id].memberDeviceIds.includes('p1'), false)
+  // No relay in this harness → the notice stays queued for the offline peer.
+  assert.equal(eventsOf(core, FRAME.peerRemoved).some(f => f.deviceId === 'p1'), true, '对方会被告知解除配对')
+  assert.equal(eventsOf(core, FRAME.peerBlocked).length, 0, '不广播拉黑')
+  // Not blocked: it can pair again (with a fresh code, as any unknown device).
+  assert.equal(core.acceptLanHello('p1', { name: 'P1' }), false, '未知设备必须带配对码')
+  assert.equal(core.acceptLanHello('p1', { name: 'P1', pairCode: core.newLanPairCode() }), true, '解除配对后可重新配对')
+  assert.equal(core.state.peers.p1?.name, 'P1')
+
+  // The other side forgets us without blocking (对称清理，不拉黑).
+  const { core: b } = makeRichHarness()
+  await b.start()
+  b.ensurePeerCard('p1', { name: 'P1' })
+  const bRoom = b.createRoom({ title: 'R', members: ['p1'] })
+  await b.onPeerFrame('p1', { type: FRAME.peerRemoved, deviceId: b.deviceId })
+  assert.equal(b.isBlocked('p1'), false, '收到 peer.removed 不拉黑')
+  assert.equal(b.state.peers.p1, undefined)
+  assert.equal(bRoom.members.some(m => m.deviceId === 'p1'), false)
+
+  // A frame that is not about us is ignored.
+  const { core: c } = makeRichHarness()
+  await c.start()
+  c.ensurePeerCard('p1', { name: 'P1' })
+  await c.onPeerFrame('p1', { type: FRAME.peerRemoved, deviceId: 'someone-else' })
+  assert.equal(c.state.peers.p1?.name, 'P1', '解除配对通知只对被解除的设备生效')
 })
 
 test('2.2 onPeerFrame 新 case：group.sync 合并、room.deleted / room.memberRemoved / peer.blocked 生效', async (t) => {

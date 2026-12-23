@@ -12,7 +12,7 @@ import { LanTransport } from './lan.js'
 import { DiscoveryService } from './discovery.js'
 import {
   PROTOCOL, RELAY, FRAME, MSG, TASK, newId, now, parseMentions, formatForSession,
-  truncate, redactSecrets, stripMentions, resolveTargets,
+  truncate, redactSecrets, stripMentions, resolveTargets, pairUri,
 } from '../shared/protocol.js'
 
 /** A peer counts as online when we heard from it within this window. */
@@ -166,6 +166,16 @@ export class PluribusCore {
     await this.loadState()
     this.normalizeLoadedState()
     let migrated = false
+    // Persisted `lan` / `transport` flags describe sockets of the previous run:
+    // a peer whose LAN socket was alive when that process exited would keep
+    // claiming "LAN" forever. No socket exists yet in this process, so every
+    // peer starts out unconnected until a frame, a send or onLanState says
+    // otherwise.
+    for (const peer of Object.values(this.state.peers || {})) {
+      if (!peer) continue
+      peer.lan = false
+      if (peer.transport === 'lan') peer.transport = 'offline'
+    }
     // Device name: a fresh install uses the OS hostname. Older builds wrote
     // `process.env.HOSTNAME || 'DSH Device'` (HOSTNAME is undefined in Node, so
     // the literal stuck) — migrate that old default (and empty names) to the
@@ -355,6 +365,28 @@ export class PluribusCore {
     this.state.lanPairCodeExpiresAt = now() + 10 * 60 * 1000
     this.scheduleSave()
     return code
+  }
+
+  /**
+   * What the other device needs to pair with us: the LAN address + code + a
+   * `pluribus://pair?...` URI (the Web GUI renders that URI as a QR code).
+   * `uri` is "" while no code is open, because a URI without a code is useless.
+   */
+  pairInfo() {
+    const port = Number(this.lanPort) || 0
+    const host = this.lanAddrs?.[0]?.address || ''
+    const open = Boolean(this.state.lanPairCode)
+      && !(this.state.lanPairCodeExpiresAt && now() > this.state.lanPairCodeExpiresAt)
+    const code = open ? String(this.state.lanPairCode) : ''
+    return {
+      code,
+      host,
+      port,
+      deviceId: this.deviceId,
+      expiresAt: open ? Number(this.state.lanPairCodeExpiresAt) || 0 : 0,
+      endpoints: (this.lanAddrs || []).map(a => (port ? `${a.address}:${port}` : a.address)),
+      uri: host && port && code ? pairUri({ host, port, code, deviceId: this.deviceId }) : '',
+    }
   }
 
   /** Consume the LAN pair code if it matches and has not expired. Returns true on success.
@@ -1026,6 +1058,25 @@ export class PluribusCore {
     if (!this.state.blocked.includes(deviceId)) this.state.blocked.push(deviceId)
   }
 
+  /**
+   * Lift a block so the device may pair and talk again. Purely local: blocking
+   * never travelled over the wire as a reversible relation, and the peer card /
+   * room memberships removed by `removePeer` are NOT restored — the device has
+   * to pair again (invite / pairing code) or come back through a relay
+   * `welcome` / `devices` snapshot, which no longer filters it out.
+   */
+  unblockPeer({ deviceId } = {}) {
+    const id = String(deviceId || '')
+    if (!id || id === this.deviceId) throw new Error('invalid deviceId')
+    const before = Array.isArray(this.state.blocked) ? this.state.blocked.length : 0
+    this.state.blocked = (Array.isArray(this.state.blocked) ? this.state.blocked : []).filter(x => x !== id)
+    const unblocked = this.state.blocked.length !== before
+    if (unblocked) this.scheduleSave()
+    this.emit({ type: 'peers', peers: this.peers() })
+    this.emitStatus()
+    return { ok: true, unblocked }
+  }
+
   /** Drop blocked devices from a relay peer directory snapshot (never clears `blocked`). */
   withoutBlockedPeers(peers) {
     const out = {}
@@ -1036,10 +1087,29 @@ export class PluribusCore {
     return out
   }
 
-  /** Remove a peer everywhere: LAN, peers, room membership/bindings, groups; then block it. */
-  removePeer({ deviceId } = {}) {
-    const id = String(deviceId || '')
-    if (!id || id === this.deviceId) throw new Error('invalid deviceId')
+  /**
+   * Replace the peer table from a relay `welcome` / `devices` directory snapshot.
+   * The snapshot describes how the relay sees each device, so it carries no
+   * local socket bookkeeping: without this, a peer we still hold a live LAN
+   * socket to would lose its `lan` / `transport` flags and be reported offline.
+   */
+  adoptRelayPeers(rawPeers) {
+    const next = this.withoutBlockedPeers(stripSelf(rawPeers || {}, this.deviceId))
+    for (const [id, card] of Object.entries(next)) {
+      const prev = this.state.peers?.[id]
+      if (!card || !prev) continue
+      if (prev.lan && this.lan?.isConnected?.(id)) { card.lan = true; card.transport = 'lan' }
+    }
+    this.state.peers = next
+  }
+
+  /**
+   * Forget a device everywhere on this machine: drop the live LAN socket, the
+   * peer card, its room memberships/bindings and group memberships, and any
+   * queued frames for it. Blocks nobody and tells nobody — callers decide.
+   * Returns true when shared group records changed (they then need a rev bump).
+   */
+  purgePeer(id) {
     // Drop the live LAN socket (lan.js keeps authenticated conns in `conns`).
     try {
       const conn = this.lan?.conns?.get?.(id)
@@ -1061,6 +1131,54 @@ export class PluribusCore {
       if (group.memberDeviceIds.length !== before.length) groupsChanged = true
     }
     this.state.outbox = (this.state.outbox || []).filter(item => item?.to !== id)
+    return groupsChanged
+  }
+
+  /** Bump shared group revisions and re-broadcast after a membership change. */
+  resyncGroupsAfterChange(groupsChanged) {
+    if (!groupsChanged) return
+    for (const group of Object.values(this.state.groups || {})) {
+      if (group) { group.rev = this.nextGroupRev(); group.updatedAt = now() }
+    }
+    this.broadcastGroupSync()
+  }
+
+  emitPeerChange() {
+    this.emit({ type: 'peers', peers: this.peers() })
+    this.emit({ type: 'rooms' })
+    this.emit({ type: 'groups', groups: this.listGroups() })
+    this.emitStatus()
+  }
+
+  /**
+   * 解除配对: forget the device locally and tell it to do the same. Neither side
+   * is blocked, so the two can pair again from discovery or a pairing code.
+   * Room memberships and the peer card are NOT restored by re-pairing.
+   */
+  removePeer({ deviceId } = {}) {
+    const id = String(deviceId || '')
+    if (!id || id === this.deviceId) throw new Error('invalid deviceId')
+    // Tell the peer while we still hold its card (sendFrame seals with its key).
+    const frame = { type: FRAME.peerRemoved, deviceId: id, by: this.deviceId }
+    const delivered = this.sendFrame(id, frame)
+    const groupsChanged = this.purgePeer(id)
+    // purgePeer drops every queued frame for the device; keep the one notice
+    // that tells it to forget us, or an offline peer never learns it was unpaired.
+    if (!delivered) this.queueOutbox(id, frame)
+    this.scheduleSave()
+    this.resyncGroupsAfterChange(groupsChanged)
+    this.emitPeerChange()
+    return { ok: true, blocked: false }
+  }
+
+  /**
+   * 拉黑: forget the device AND block it, so it cannot pair or talk again until
+   * `unblockPeer`. Remaining peers are told so their directories stop listing it.
+   */
+  blockDevice({ deviceId } = {}) {
+    const id = String(deviceId || '')
+    if (!id || id === this.deviceId) throw new Error('invalid deviceId')
+    const groupsChanged = this.purgePeer(id)
     this.blockPeer(id)
     this.scheduleSave()
     const frame = { type: FRAME.peerBlocked, deviceId: id }
@@ -1068,40 +1186,30 @@ export class PluribusCore {
       if (peerId === this.deviceId || this.isBlocked(peerId)) continue
       this.sendFrame(peerId, frame)
     }
-    if (groupsChanged) {
-      for (const group of Object.values(this.state.groups || {})) {
-        if (group) { group.rev = this.nextGroupRev(); group.updatedAt = now() }
-      }
-      this.broadcastGroupSync()
-    }
+    this.resyncGroupsAfterChange(groupsChanged)
+    this.emitPeerChange()
+    return { ok: true, blocked: true }
+  }
+
+  /** Someone told us they unpaired from us (peer.removed): forget them, no block. */
+  onPeerRemoved(from, frame) {
+    if (String(frame?.deviceId || '') !== this.deviceId) return
+    const groupsChanged = this.purgePeer(from)
+    this.scheduleSave()
+    this.resyncGroupsAfterChange(groupsChanged)
     this.emit({ type: 'peers', peers: this.peers() })
     this.emit({ type: 'rooms' })
-    this.emit({ type: 'groups', groups: this.listGroups() })
     this.emitStatus()
-    return { ok: true }
   }
 
   /** Someone told us they blocked us (peer.blocked with our own id): stop talking to them. */
   onPeerBlocked(from, frame) {
     const blockedId = String(frame?.deviceId || '')
     if (blockedId !== this.deviceId) return
-    try { this.lan?.conns?.get?.(from)?.close?.() } catch { /* ignore */ }
     this.blockPeer(from)
-    delete this.state.peers[from]
-    for (const room of Object.values(this.state.rooms || {})) {
-      if (!room) continue
-      room.members = (room.members || []).filter(m => m.deviceId !== from)
-      room.bindings = (room.bindings || []).filter(b => b.deviceId !== from)
-    }
-    let groupsChanged = false
-    for (const group of Object.values(this.state.groups || {})) {
-      if (!group) continue
-      const before = group.memberDeviceIds || []
-      group.memberDeviceIds = before.filter(x => x !== from)
-      if (group.memberDeviceIds.length !== before.length) { group.rev = this.nextGroupRev(); group.updatedAt = now(); groupsChanged = true }
-    }
-    if (groupsChanged) this.broadcastGroupSync()
+    const groupsChanged = this.purgePeer(from)
     this.scheduleSave()
+    this.resyncGroupsAfterChange(groupsChanged)
     this.emit({ type: 'peers', peers: this.peers() })
     this.emit({ type: 'rooms' })
     this.emitStatus()
@@ -1153,7 +1261,7 @@ export class PluribusCore {
     switch (frame?.type) {
       case RELAY.welcome: {
         this.relayReady = true
-        this.state.peers = this.withoutBlockedPeers(stripSelf(frame.peers || {}, this.deviceId))
+        this.adoptRelayPeers(frame.peers)
         this.emitStatus()
         // Flush outbox
         this.flushOutbox()
@@ -1172,7 +1280,7 @@ export class PluribusCore {
         break
       }
       case RELAY.devices: {
-        this.state.peers = this.withoutBlockedPeers(stripSelf(frame.peers || {}, this.deviceId))
+        this.adoptRelayPeers(frame.peers)
         this.emit({ type: 'peers', peers: Object.values(this.state.peers) })
         this.dialLanPeers().catch(() => {})
         break
@@ -1243,11 +1351,20 @@ export class PluribusCore {
     const names = this.displayNames()
     return Object.values(this.state.peers || {}).map(peer => {
       const display = names.get(peer.deviceId) ?? peer.name
+      // `peer.lan` / `peer.transport` are persisted hints that outlive the
+      // sockets of the run that wrote them (start() resets them, and every
+      // connect/close/send rewrites them), so LAN is only reported while the
+      // flag AND a live socket agree. Unknown transports become 'offline'
+      // (never `undefined`, so tool output stays lossless JSON).
+      const lan = Boolean(peer.lan) && Boolean(this.lan?.isConnected?.(peer.deviceId))
+      const transport = lan ? 'lan' : (peer.transport === 'lan' ? 'offline' : (peer.transport || 'offline'))
       return {
         ...peer,
         name: display,
         displayName: display,
         ...(display !== peer.name ? { rawName: peer.name } : {}),
+        lan,
+        transport,
         online: this.onlineOf(peer),
       }
     })
@@ -1376,13 +1493,30 @@ export class PluribusCore {
       if (member.deviceId === this.deviceId) continue
       this.sendFrame(member.deviceId, {
         type: FRAME.roomInvite,
-        room: { id: room.id, title: room.title, goal: room.goal, members: room.members, bindings: room.bindings },
+        room: this.roomInvitePayload(room),
         from: { deviceId: this.deviceId, name: this.deviceName },
       })
     }
     this.scheduleSave()
     this.emit({ type: 'rooms' })
     return room
+  }
+
+  /**
+   * The room as another device sees it. `createdBy` / `createdAt` MUST travel:
+   * the receiving side has no other way to learn who owns the room, and an
+   * ownerless copy can never be deleted or used to remove members (see
+   * `isRoomOwner`). A frame from an older build that omits it is adopted
+   * instead — see `acceptInvite`.
+   */
+  roomInvitePayload(room) {
+    return {
+      id: room.id, title: room.title, goal: room.goal,
+      createdBy: room.createdBy || this.deviceId,
+      createdAt: room.createdAt || 0,
+      members: room.members, bindings: room.bindings,
+      ...(room.default === true || room.id === DEFAULT_ROOM_ID ? { default: true } : {}),
+    }
   }
 
   /** Rename a room and notify members. */
@@ -1395,7 +1529,7 @@ export class PluribusCore {
       if (member.deviceId === this.deviceId) continue
       this.sendFrame(member.deviceId, {
         type: FRAME.roomInvite,
-        room: { id: room.id, title: room.title, goal: room.goal, members: room.members, bindings: room.bindings },
+        room: this.roomInvitePayload(room),
         from: { deviceId: this.deviceId, name: this.deviceName },
       })
     }
@@ -1418,11 +1552,40 @@ export class PluribusCore {
     }
   }
 
+  /**
+   * A room with no owner recorded at all: `room.invite` used to omit
+   * `createdBy`, so a room adopted from an older build keeps neither the
+   * creator nor an `owner` member and could never be deleted or managed by
+   * anyone (the "删不掉" report). New invites carry the owner — see
+   * `roomInvitePayload`.
+   */
+  isOwnerlessRoom(room) {
+    if (!room) return false
+    return !room.createdBy && !(room.members || []).some(m => m.role === 'owner')
+  }
+
   /** True when this device owns the room (created it, or is listed as role 'owner'). */
   isRoomOwner(room) {
     if (!room) return false
     if (room.createdBy && room.createdBy === this.deviceId) return true
-    return (room.members || []).some(m => m.deviceId === this.deviceId && m.role === 'owner')
+    const members = room.members || []
+    if (members.some(m => m.deviceId === this.deviceId && m.role === 'owner')) return true
+    // Ownerless rooms have nobody left to protect, so a member may manage them.
+    return this.isOwnerlessRoom(room) && members.some(m => m.deviceId === this.deviceId)
+  }
+
+  /**
+   * May `deviceId` delete this room / remove its members? The creator, a member
+   * holding the `owner` role, or — for an ownerless room only — any member.
+   * Outsiders are always rejected (the old check let *anyone* manage an
+   * ownerless room over the wire).
+   */
+  mayManageRoom(room, deviceId) {
+    if (!room || !deviceId) return false
+    if (room.createdBy && room.createdBy === deviceId) return true
+    const members = room.members || []
+    if (members.some(m => m.deviceId === deviceId && m.role === 'owner')) return true
+    return this.isOwnerlessRoom(room) && members.some(m => m.deviceId === deviceId)
   }
 
   /**
@@ -1457,11 +1620,7 @@ export class PluribusCore {
     const roomId = frame?.roomId
     const room = this.room(roomId)
     if (!room) return
-    // Only the room owner may delete it: its creator, or a member holding the
-    // owner role (legacy rooms may not carry createdBy).
-    const fromIsOwner = from === room.createdBy
-      || (room.members || []).some(m => m.deviceId === from && m.role === 'owner')
-    if (room.createdBy && !fromIsOwner) {
+    if (!this.mayManageRoom(room, from)) {
       this.log.warn?.(`[pluribus] ignored room.deleted for ${roomId} from non-owner ${from}`)
       return
     }
@@ -1513,9 +1672,7 @@ export class PluribusCore {
   handleRoomMemberRemoved(from, frame) {
     const room = this.room(frame?.roomId)
     if (!room) return
-    const fromIsOwner = from === room.createdBy
-      || (room.members || []).some(m => m.deviceId === from && m.role === 'owner')
-    if (room.createdBy && !fromIsOwner) {
+    if (!this.mayManageRoom(room, from)) {
       this.log.warn?.(`[pluribus] ignored room.memberRemoved from non-owner ${from}`)
       return
     }
@@ -1556,7 +1713,7 @@ export class PluribusCore {
       }
       this.sendFrame(id, {
         type: FRAME.roomInvite,
-        room: { id: room.id, title: room.title, goal: room.goal, members: room.members, bindings: room.bindings },
+        room: this.roomInvitePayload(room),
         from: { deviceId: this.deviceId, name: this.deviceName },
       })
     }
@@ -1571,6 +1728,10 @@ export class PluribusCore {
     if (existing) {
       existing.title = room.title || existing.title
       existing.goal = room.goal || existing.goal
+      // Learn the owner from a newer invite: rooms adopted from builds whose
+      // `room.invite` omitted `createdBy` are ownerless locally until the
+      // creator's next invite carries it.
+      if (!existing.createdBy && room.createdBy) existing.createdBy = room.createdBy
       const ids = new Set(existing.members.map(m => m.deviceId))
       for (const m of room.members || []) {
         if (m.deviceId !== this.deviceId && !ids.has(m.deviceId)) existing.members.push(m)
@@ -2520,7 +2681,9 @@ export class PluribusCore {
     let failed = null
     try {
       if (logged) {
-        result = await commands.execute(agent, `/${name}${args ? ` ${args}` : ''}`, [], undefined)
+        // commands.execute reads `signal.aborted` before anything else, so a
+        // missing signal throws TypeError and every logged command task fails.
+        result = await commands.execute(agent, `/${name}${args ? ` ${args}` : ''}`, [], new AbortController().signal)
       } else {
         result = await definition.handler({
           commandId: `pluribus-${task.id}`, agent, rawInput: args, attachments: [], signal: undefined,
@@ -2529,14 +2692,24 @@ export class PluribusCore {
     } catch (error) {
       failed = error
     }
+    // commands.execute settles as { commandId, result } (or undefined when the
+    // line resolves to nothing); the silent path already yields a bare
+    // CommandResult. Unwrap so both modes read `kind` / `text` the same way.
+    const settled = result && typeof result === 'object' && result.result && typeof result.result === 'object' && 'kind' in result.result
+      ? result.result
+      : result
+    if (!failed && (!settled || typeof settled !== 'object' || typeof settled.kind !== 'string')) {
+      // Never report a command as executed when nothing came back.
+      failed = new Error(`指令 /${name} 未返回有效结果`)
+    }
     if (failed) {
       task.status = TASK.failed
       task.error = { code: 'task/command-failed', message: failed?.message || String(failed) }
       task.finishedAt = now()
     } else {
-      const text = typeof result?.text === 'string' ? result.text : ''
-      task.status = result?.kind === 'error' ? TASK.failed : TASK.done
-      if (result?.kind === 'error') task.error = { code: 'task/command-error', message: text || 'command failed' }
+      const text = typeof settled.text === 'string' ? settled.text : ''
+      task.status = settled.kind === 'error' ? TASK.failed : TASK.done
+      if (settled.kind === 'error') task.error = { code: 'task/command-error', message: text || 'command failed' }
       task.result = { text, sessionId }
       task.finishedAt = now()
     }
@@ -2619,7 +2792,13 @@ export class PluribusCore {
     const name = this.displayNames().get(deviceId) || peer?.name || deviceId
     const ep = Array.isArray(peer?.lanEndpoints) ? peer.lanEndpoints[0] : null
     const endpoint = ep?.host ? `${ep.host}:${ep.port}` : (peer?.address || '未知地址')
-    const transport = peer?.lan || this.lan?.isConnected?.(deviceId) ? 'LAN' : (peer?.transport === 'relay' ? '中继' : '离线')
+    // Never trust the persisted `peer.lan` / `peer.transport` flags here: they
+    // outlive the sockets of the run that wrote them, so an offline device used
+    // to be announced as "LAN". Only a live socket counts as LAN, and a device
+    // we cannot reach right now is 离线 whatever path it last used.
+    const transport = !this.onlineOf(peer)
+      ? '离线'
+      : (this.lan?.isConnected?.(deviceId) ? 'LAN' : (peer?.transport === 'relay' ? '中继' : '离线'))
     return { name, endpoint, transport }
   }
 
@@ -2919,6 +3098,9 @@ export class PluribusCore {
         break
       case FRAME.peerBlocked:
         this.onPeerBlocked(from, frame)
+        break
+      case FRAME.peerRemoved:
+        this.onPeerRemoved(from, frame)
         break
     }
   }
