@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   parseMentions, formatForSession, truncate, redactSecrets, stripMentions, resolveTargets, FRAME,
+  pairUri, parsePairUri,
 } from '../src/shared/protocol.js'
 
 test('parseMentions resolves device names by exact case-insensitive token', () => {
@@ -220,4 +221,92 @@ test('FRAME exposes the v3 wire names and keeps existing keys', () => {
   })) {
     assert.equal(FRAME[key], value, key)
   }
+})
+
+// ── pairing URI helpers ──────────────────────────────────────────────────────
+
+test('parsePairUri accepts http(s)://host:port/pair?… and lets query host/port override the authority', () => {
+  assert.deepEqual(
+    parsePairUri('http://192.168.1.5:8788/pair?host=10.0.0.2&port=8788&code=123456&deviceId=dev-1'),
+    { host: '10.0.0.2', port: 8788, code: '123456', deviceId: 'dev-1' },
+  )
+  assert.deepEqual(
+    parsePairUri('https://example.com/pair?host=192.168.1.5&port=8788&code=123456'),
+    { host: '192.168.1.5', port: 8788, code: '123456', deviceId: '' },
+  )
+  // The query may name a different port than the web page's authority.
+  assert.deepEqual(
+    parsePairUri('https://example.com:443/pair?host=10.0.0.2&port=9000&code=654321'),
+    { host: '10.0.0.2', port: 9000, code: '654321', deviceId: '' },
+  )
+  // Trailing slash and an uppercase scheme are accepted.
+  assert.deepEqual(
+    parsePairUri('HTTP://192.168.1.5:8788/pair/?host=10.0.0.2&port=9000'),
+    { host: '10.0.0.2', port: 9000, code: '', deviceId: '' },
+  )
+})
+
+test('parsePairUri falls back to the URL authority for host and port', () => {
+  assert.deepEqual(
+    parsePairUri('http://192.168.1.5:8788/pair?code=123456'),
+    { host: '192.168.1.5', port: 8788, code: '123456', deviceId: '' },
+  )
+  assert.deepEqual(
+    parsePairUri('http://192.168.1.5:8788/pair'),
+    { host: '192.168.1.5', port: 8788, code: '', deviceId: '' },
+  )
+  // Empty query host falls back to the authority; query values are trimmed.
+  assert.deepEqual(
+    parsePairUri('http://192.168.1.5:8788/pair?host=&code=%20123456%20&deviceId=%20dev-1%20'),
+    { host: '192.168.1.5', port: 8788, code: '123456', deviceId: 'dev-1' },
+  )
+  // An empty query port is present-but-invalid and is not rescued by the authority port.
+  assert.equal(parsePairUri('http://192.168.1.5:8788/pair?port='), null)
+  // A default http port with no explicit authority port has no usable port → null.
+  assert.equal(parsePairUri('http://192.168.1.5/pair?code=123456'), null)
+  assert.equal(parsePairUri('https://example.com/pair'), null)
+})
+
+test('parsePairUri rejects http(s) URLs with a wrong path, invalid query or scheme, or malformed input', () => {
+  assert.equal(parsePairUri('http://192.168.1.5:8788/other?host=10.0.0.2&port=8788&code=123456'), null)
+  assert.equal(parsePairUri('http://192.168.1.5:8788/pair/extra?host=10.0.0.2&port=8788'), null)
+  assert.equal(parsePairUri('http://192.168.1.5:8788/pair?host=&port=0'), null)
+  assert.equal(parsePairUri('http://192.168.1.5/pair?host=&port=0'), null)
+  // A present-but-invalid query port is not rescued by a valid authority port.
+  assert.equal(parsePairUri('http://192.168.1.5:8788/pair?port=0'), null)
+  assert.equal(parsePairUri('http://192.168.1.5:8788/pair?port=abc'), null)
+  assert.equal(parsePairUri('http://192.168.1.5:8788/pair?host=10.0.0.2&port=70000'), null)
+  assert.equal(parsePairUri('http://192.168.1.5:8788/pair?host=10.0.0.2&port=1.5'), null)
+  // Only http(s) URLs (and pluribus://pair) are accepted; other schemes never hit the loose branch.
+  assert.equal(parsePairUri('ftp://host/pair?host=10.0.0.2&port=8788&code=123456'), null)
+  assert.equal(parsePairUri('ws://192.168.1.5:8788/pair?host=10.0.0.2&port=8788'), null)
+  assert.equal(parsePairUri('not-a-pair-uri'), null)
+  assert.equal(parsePairUri('http://'), null)
+  assert.equal(parsePairUri('http://[::1/pair?host=10.0.0.2&port=8788'), null)
+  assert.equal(parsePairUri(''), null)
+  assert.equal(parsePairUri(null), null)
+})
+
+test('parsePairUri keeps the existing pluribus://pair, bare-query and loose forms', () => {
+  const uri = pairUri({ host: '192.168.1.5', port: 8788, code: '123456', deviceId: 'dev-1' })
+  assert.equal(uri, 'pluribus://pair?host=192.168.1.5&port=8788&code=123456&deviceId=dev-1')
+  assert.deepEqual(parsePairUri(uri), { host: '192.168.1.5', port: 8788, code: '123456', deviceId: 'dev-1' })
+  assert.equal(pairUri({ host: '' }), '')
+  assert.equal(pairUri({ host: '', port: 8788, code: '1' }), '')
+  // Legacy forms: bare query, loose `…?host=…&port=…`, and trailing whitespace.
+  assert.deepEqual(
+    parsePairUri('?host=192.168.1.5&port=8788&code=123456&deviceId=dev-1'),
+    { host: '192.168.1.5', port: 8788, code: '123456', deviceId: 'dev-1' },
+  )
+  assert.deepEqual(
+    parsePairUri('  anything?host=192.168.1.5&port=8788&code=123456  '),
+    { host: '192.168.1.5', port: 8788, code: '123456', deviceId: '' },
+  )
+  // Legacy invalid inputs stay rejected.
+  assert.equal(parsePairUri('not-a-pair-uri'), null)
+  assert.equal(parsePairUri('pluribus://pair?host=&port=8788'), null)
+  assert.equal(parsePairUri('pluribus://pair?host=h&port=0'), null)
+  assert.equal(parsePairUri('pluribus://pair?host=h&port=1.5'), null)
+  assert.equal(parsePairUri('pluribus://pair?host=h&port=65600'), null)
+  assert.equal(parsePairUri('?host=h&port=abc'), null)
 })

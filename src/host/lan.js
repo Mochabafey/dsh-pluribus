@@ -8,6 +8,7 @@
  *   client -> server: {"type":"lan.hello","protocol":1,"deviceId":"...","name":"...","card":{...},
  *                      "ts":123,"sig":"...","pairCode":"123456"?}
  *   server -> client: {"type":"lan.welcome","protocol":1,"deviceId":"...","name":"...","card":{...}}
+ *   server -> client (refused hello): {"type":"lan.reject","reason":"code-mismatch"}
  *   both ways afterwards: {"type":"lan.frame","frame":{...device-frame...}}
  *   both ways heartbeat: {"type":"lan.ping","time":123} / {"type":"lan.pong","time":123}
  *
@@ -32,10 +33,103 @@ const LAN_PATH = '/pluribus'
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 10_000
 const DEFAULT_HEARTBEAT_TIMEOUT_MS = 30_000
 const DEFAULT_CONNECT_TIMEOUT_MS = 4_000
+/** Pairing dials (a hello carrying a pairCode) wait longer than background reconnects. */
+export const PAIR_CONNECT_TIMEOUT_MS = 8_000
 
 function positiveNumber(value, fallback) {
   const n = Number(value)
   return Number.isFinite(n) && n > 0 ? n : fallback
+}
+
+/** Escape text for HTML text nodes / attribute values. */
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+/**
+ * Render the self-contained `/pair` page (no external resources, no scripts).
+ *
+ * IMPORTANT: this page only echoes the query parameters carried by the link
+ * itself (`host`, `port`, `code`, `deviceId`). It never reads the local pairing
+ * code, the device key, or any credential from `core` — the code travels only
+ * inside the QR link / pasted URL. Without a `code` it just says to generate
+ * one on the device, so an old/guessed URL can never leak the current code.
+ */
+export function renderPairPage(searchParams) {
+  const get = (key) => String(searchParams?.get?.(key) ?? '').trim()
+  const host = get('host')
+  const port = get('port')
+  const code = get('code')
+  const deviceId = get('deviceId')
+  const hasTarget = Boolean(host && port)
+  const rows = []
+  if (hasTarget) {
+    rows.push(['主机 Host', `${host}:${port}`])
+    if (deviceId) rows.push(['设备 ID / Device ID', deviceId])
+    if (code) rows.push(['配对码 / Pairing code', code])
+  }
+  const rowsHtml = rows.length
+    ? `<table class="kv">${rows.map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td><code>${escapeHtml(v)}</code></td></tr>`).join('')}</table>`
+    : '<p class="muted">链接里没有可用的配对参数。/ This link carries no usable pairing parameters.</p>'
+  const codeBlock = !hasTarget
+    ? '<p><strong>请在设备上生成配对码</strong>：用设备上「同乐者 → 配对」生成的二维码重新扫描。</p><p class="muted">Please generate a pairing code on the device and scan its QR code again.</p>'
+    : (code
+      ? '<p>请回到「同乐者」配对页，在「输入配对信息」里粘贴本页链接，或输入上面的地址和 6 位配对码。</p><p class="muted">Go back to Pluribus → Pairing and paste this link into “Enter pairing info”, or type the address and the 6-digit code above.</p>'
+      : '<p><strong>请在设备上生成配对码</strong>：此链接没有携带配对码。回到设备上的「同乐者 → 配对」点「刷新」生成新码后，用新的二维码重新扫描。</p><p class="muted">Please generate a pairing code on the device: this link carries no code. Back on the device, open Pluribus → Pairing, tap Refresh, then scan the new QR code.</p>')
+  return `<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pluribus · 配对 / Pairing</title>
+<style>
+:root { color-scheme: light dark; }
+body { margin:0; font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:#f5f6f8; color:#111; }
+main { max-width:520px; margin:0 auto; padding:24px 16px 40px; }
+h1 { font-size:20px; margin:0 0 4px; }
+h2 { font-size:14px; margin:18px 0 6px; }
+p { margin:8px 0; }
+.muted { color:#666; }
+.card { background:#fff; border:1px solid #e3e5e8; border-radius:12px; padding:16px 18px; }
+.kv { width:100%; border-collapse:collapse; margin-top:8px; }
+.kv th { text-align:left; font-weight:500; color:#555; padding:6px 10px 6px 0; white-space:nowrap; vertical-align:top; }
+.kv td { padding:6px 0; word-break:break-all; }
+code { font:13px ui-monospace,SFMono-Regular,Menlo,monospace; background:#f0f1f3; padding:1px 5px; border-radius:4px; }
+@media (prefers-color-scheme: dark) { body { background:#15171a; color:#eceef1; } .card { background:#1e2126; border-color:#30343a; } .muted { color:#a0a6ae; } .kv th { color:#a0a6ae; } code { background:#2a2e34; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Pluribus · 同乐者配对</h1>
+<p class="muted">Pluribus pairing — scan the QR code or paste this link into the app.</p>
+<div class="card">
+${rowsHtml}
+${codeBlock}
+</div>
+<p class="muted">此页面只显示链接里携带的信息，不会读取或显示设备上的当前配对码或任何凭据。<br>This page only shows what the link carries; it never reads or displays the device's current pairing code or any credential.</p>
+</main>
+</body>
+</html>
+`
+}
+
+function handlePairPage(req, res) {
+  let url
+  try { url = new URL(req.url || '/', 'http://placeholder.invalid') } catch {
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+    res.end('bad request')
+    return
+  }
+  if (url.pathname !== '/pair' && url.pathname !== '/pair/') return false
+  const html = renderPairPage(url.searchParams)
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+  res.end(html)
+  return true
 }
 
 export class LanTransport {
@@ -46,6 +140,7 @@ export class LanTransport {
     heartbeatIntervalMs,
     heartbeatTimeoutMs,
     connectTimeoutMs,
+    pairConnectTimeoutMs,
   } = {}) {
     this.core = core
     this.host = host
@@ -56,7 +151,12 @@ export class LanTransport {
     this.maxPortTries = Math.max(1, Number(maxPortTries) || 8)
     this.server = null
     this.conns = new Map()     // deviceId -> conn (authenticated connections only)
-    this.dialing = new Map()   // "host:port" -> Promise<boolean>
+    // "host:port:pairCode" (pairCode empty when absent) -> Promise<boolean>. A pairing dial
+    // and a background reconnect to the same host:port are different dials and must not
+    // reuse each other's in-flight promise.
+    this.dialing = new Map()
+    this.failures = new Map()  // same key -> last failure reason (deleted when a new dial starts or succeeds)
+    this.lastFailure = null    // { key, reason } of the most recent failed dial (diagnostics)
     this.pending = new Set()   // connections accepted but not authenticated yet
     this.dialSockets = new Set() // WebSockets with a dial in flight (closed on stop)
     this.started = false
@@ -64,6 +164,13 @@ export class LanTransport {
     this.heartbeatIntervalMs = positiveNumber(heartbeatIntervalMs, DEFAULT_HEARTBEAT_INTERVAL_MS)
     this.heartbeatTimeoutMs = positiveNumber(heartbeatTimeoutMs, DEFAULT_HEARTBEAT_TIMEOUT_MS)
     this.connectTimeoutMs = positiveNumber(connectTimeoutMs, DEFAULT_CONNECT_TIMEOUT_MS)
+    // Pairing default is 8s. An explicit connectTimeoutMs (used by embedders/tests that
+    // shorten every dial) also shortens the pair timeout unless pairConnectTimeoutMs is set.
+    const explicitConnect = Number.isFinite(Number(connectTimeoutMs)) && Number(connectTimeoutMs) > 0
+    this.pairConnectTimeoutMs = positiveNumber(
+      pairConnectTimeoutMs,
+      explicitConnect ? this.connectTimeoutMs : PAIR_CONNECT_TIMEOUT_MS,
+    )
     this.heartbeatTimer = null
     this.log = core?.log
   }
@@ -107,6 +214,9 @@ export class LanTransport {
           res.end(JSON.stringify({ ok: true, protocol: PROTOCOL, deviceId: this.core.deviceId, name: this.core.deviceName }))
           return
         }
+        // GET /pair — self-contained pairing page. Only echoes the link's own
+        // query parameters; never reads the local code or credentials.
+        if (req.method === 'GET' && handlePairPage(req, res)) return
         res.writeHead(404, { 'content-type': 'text/plain' })
         res.end('pluribus lan')
       })
@@ -145,6 +255,8 @@ export class LanTransport {
     for (const ws of this.dialSockets) { try { ws.close() } catch { /* ignore */ } }
     this.dialSockets.clear()
     this.dialing.clear()
+    this.failures.clear()
+    this.lastFailure = null
     try { this.server?.close() } catch { /* ignore */ }
     this.server = null
     this.port = null
@@ -244,17 +356,28 @@ export class LanTransport {
       let msg
       try { msg = JSON.parse(String(text)) } catch { return }
       if (!conn.authed) {
-        if (msg?.type !== 'lan.hello') { this._rejectConn(conn); return }
-        if (msg.protocol !== PROTOCOL) { this._rejectConn(conn); return }
+        if (conn.rejected) return
+        if (msg?.type !== 'lan.hello') { this._rejectConn(conn, 'bad-hello'); return }
+        if (msg.protocol !== PROTOCOL) { this._rejectConn(conn, 'bad-protocol'); return }
         const id = String(msg.deviceId || '')
-        if (!id || id === this.core.deviceId) { this._rejectConn(conn); return }
+        if (!id || id === this.core.deviceId) { this._rejectConn(conn, 'bad-device'); return }
         // Only devices already known through the relay (or that present a fresh
         // pairing code) may join the LAN mesh — the core decides.
         let accepted = false
-        try { accepted = Boolean(this.core.acceptLanHello?.(id, msg)) } catch (error) {
+        let reason = ''
+        try {
+          const verdict = this.core.acceptLanHello?.(id, msg)
+          if (typeof verdict === 'object' && verdict !== null) {
+            accepted = Boolean(verdict.ok)
+            reason = verdict.reason ? String(verdict.reason) : ''
+          } else {
+            accepted = Boolean(verdict)
+          }
+        } catch (error) {
+          reason = 'accept-error'
           this.log?.warn?.(`[pluribus] LAN hello failed: ${error?.message || error}`)
         }
-        if (!accepted) { this._rejectConn(conn); return }
+        if (!accepted) { this._rejectConn(conn, reason || 'pair-rejected', id); return }
         conn.authed = true
         this._adoptConn(conn, id)
         let card
@@ -275,9 +398,27 @@ export class LanTransport {
     }
   }
 
-  _rejectConn(conn) {
-    try { conn.close() } catch { /* ignore */ }
+  /**
+   * Refuse an inbound hello: tell the dialer why (so pairing can surface
+   * code-mismatch / code-expired / ... instead of a generic failure), log it, close.
+   */
+  _rejectConn(conn, reason = 'pair-rejected', peerId = '') {
+    const why = reason ? String(reason) : 'pair-rejected'
+    const id = peerId ? String(peerId) : (conn?.deviceId || '')
+    conn.rejected = true
+    this.log?.warn?.(`[pluribus] LAN hello rejected (${why}): deviceId=${id}`)
+    try { conn.send?.(JSON.stringify({ type: 'lan.reject', reason: why })) } catch { /* ignore */ }
     this._handleClose(conn, false)
+    // Let the reject frame flush before tearing the socket down (a bare destroy()
+    // right after write can lose it, leaving the dialer with only 'unreachable').
+    const sock = conn?.socket
+    if (sock && typeof sock.end === 'function') {
+      try { sock.end() } catch { try { conn.close?.() } catch { /* ignore */ } }
+      const timer = setTimeout(() => { try { sock.destroy?.() } catch { /* ignore */ } }, 250)
+      timer.unref?.()
+    } else {
+      try { conn.close?.() } catch { /* ignore */ }
+    }
   }
 
   /** Messages on an authenticated connection (inbound or outbound). */
@@ -316,10 +457,19 @@ export class LanTransport {
     const h = String(host || '').trim()
     const p = Number(port)
     if (!h || !Number.isInteger(p) || p < 1 || p > 65535) return Promise.resolve(false)
-    const key = `${h}:${p}`
+    const code = pairCode === undefined || pairCode === null ? '' : String(pairCode)
+    const pairing = code !== ''
+    const key = `${h}:${p}:${pairing ? code : ''}`
+    // Logs use host:port only; never print the pairing code.
+    const label = `${h}:${p}`
     if (this.dialing.has(key)) return this.dialing.get(key)
     const expected = expectDeviceId ? String(expectDeviceId) : ''
-    if (expected && this.isConnected(expected)) return Promise.resolve(true)
+    if (expected && this.isConnected(expected)) {
+      this.failures.delete(key)
+      return Promise.resolve(true)
+    }
+    // A new dial for this key supersedes whatever failed before.
+    this.failures.delete(key)
 
     const urlHost = h.includes(':') && !h.startsWith('[') ? `[${h}]` : h
     const url = `ws://${urlHost}:${p}${LAN_PATH}`
@@ -329,24 +479,31 @@ export class LanTransport {
       let done = false
       let conn = null
       let timer = null
-      const finish = (ok) => {
+      const finish = (ok, reason = '') => {
         if (done) return
         done = true
         entry.settled = true
         if (timer) { clearTimeout(timer); timer = null }
         if (this.dialing.get(key) === entry.promise) this.dialing.delete(key)
+        if (ok) {
+          this.failures.delete(key)
+        } else {
+          const why = reason || 'unreachable'
+          this.failures.set(key, why)
+          this.lastFailure = { key, reason: why }
+        }
         resolve(Boolean(ok))
       }
       try { ws = new WebSocket(url) } catch (error) {
-        this.log?.warn?.(`[pluribus] LAN connect ${key} failed: ${error?.message || error}`)
-        finish(false)
+        this.log?.warn?.(`[pluribus] LAN connect ${label} failed: ${error?.message || error}`)
+        finish(false, 'unreachable')
         return
       }
       this.dialSockets.add(ws)
       timer = setTimeout(() => {
+        finish(false, 'timeout')
         try { ws.close() } catch { /* ignore */ }
-        finish(false)
-      }, this.connectTimeoutMs)
+      }, pairing ? this.pairConnectTimeoutMs : this.connectTimeoutMs)
       timer.unref?.()
 
       ws.addEventListener('open', () => {
@@ -354,13 +511,13 @@ export class LanTransport {
           ws.send(JSON.stringify({
             type: 'lan.hello', protocol: PROTOCOL, deviceId: this.core.deviceId,
             name: this.core.deviceName, card: typeof this.core.card === 'function' ? this.core.card() : undefined,
-            ...(pairCode ? { pairCode: String(pairCode) } : {}),
+            ...(pairing ? { pairCode: code } : {}),
             ...(typeof this.core.lanHelloProof === 'function' ? this.core.lanHelloProof() : {}),
           }))
         } catch (error) {
           this.log?.warn?.(`[pluribus] LAN hello send failed: ${error?.message || error}`)
           try { ws.close() } catch { /* ignore */ }
-          finish(false)
+          finish(false, 'unreachable')
         }
       })
 
@@ -370,23 +527,29 @@ export class LanTransport {
         // A dial that already timed out / failed must not adopt a late welcome.
         if (!conn && done) return
         if (!conn) {
+          if (msg?.type === 'lan.reject') {
+            const reason = typeof msg.reason === 'string' && msg.reason ? msg.reason : 'pair-rejected'
+            finish(false, reason)
+            try { ws.close() } catch { /* ignore */ }
+            return
+          }
           if (msg?.type !== 'lan.welcome') return
           if (msg.protocol !== undefined && msg.protocol !== PROTOCOL) {
+            finish(false, 'bad-welcome')
             try { ws.close() } catch { /* ignore */ }
-            finish(false)
             return
           }
           const id = String(msg.deviceId || expected || '')
           if (!id || id === this.core.deviceId) {
+            finish(false, 'bad-welcome')
             try { ws.close() } catch { /* ignore */ }
-            finish(false)
             return
           }
           // When we dialed a known device, the welcome must confirm that identity.
           if (expected && id !== expected) {
             this.log?.warn?.(`[pluribus] LAN welcome deviceId mismatch: expected ${expected}, got ${id}`)
+            finish(false, 'device-mismatch')
             try { ws.close() } catch { /* ignore */ }
-            finish(false)
             return
           }
           conn = this._makeDialerConn(ws, id, key)
@@ -406,17 +569,33 @@ export class LanTransport {
       ws.addEventListener('close', () => {
         this.dialSockets.delete(ws)
         if (conn) this._handleClose(conn, true)
-        finish(false)
+        finish(false, 'unreachable')
       })
       ws.addEventListener('error', () => {
         // 'close' follows; resolve the promise now so callers don't wait for it.
-        finish(false)
+        finish(false, 'unreachable')
       })
     })
     entry.promise = promise
     if (entry.settled) return promise
     this.dialing.set(key, promise)
     return promise
+  }
+
+  /**
+   * Why did the last dial for this endpoint/code fail? Returns '' when the most
+   * recent dial for this exact key succeeded (or no dial happened / is still open).
+   * Possible values: any reason sent by the acceptor in `lan.reject` (e.g.
+   * pair-rejected, blocked, no-code-open, code-mismatch, code-expired, code-burned,
+   * missing-signature, bad-signature, unknown-peer, accept-error) or a dialer-side
+   * reason: unreachable, timeout, bad-welcome, device-mismatch.
+   */
+  connectFailure(host, port, pairCode) {
+    const h = String(host || '').trim()
+    const p = Number(port)
+    if (!h || !Number.isInteger(p)) return ''
+    const code = pairCode === undefined || pairCode === null ? '' : String(pairCode)
+    return this.failures.get(`${h}:${p}:${code}`) || ''
   }
 
   _makeDialerConn(ws, id, remote) {

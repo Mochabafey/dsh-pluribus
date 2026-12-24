@@ -4,6 +4,54 @@
 > 每轮做完事情后，在本文件顶部追加一条「最新状态」，不要删除历史。本文件原名 `cross-device-dsh-plugin-PROGRESS.md`。
 > 相关文档：[PLAN](pluribus-PLAN.md)（设计与里程碑）、[IDEAS](pluribus-IDEAS.md)（待办/缺陷/想法）。
 
+## 最新状态（2026-12-24，v0.3.0 返工：配对重做（一端出码、一端输码）+ @ 提及变蓝）
+
+**一条硬规则**：任何配对路径都只有一端出码、另一端输码。邀请流程：被邀请方点「同意」后出码并停在弹窗里等待；邀请方输这一次码并拨号。pair.accept / pair.reject 走 UDP 单播（此时双方还没有 LAN/relay 连接，不能走 frame）。
+
+**波次与测试（最终全量 427/427；基线 311/311，新增 116 项）**
+- 波 A（并行）：A1 discovery.js pair.accept/pair.reject + respond()（tests/discovery 18/18）；A2 lan.js dialing 键加 pairCode、配对拨号 8s / 后台 4s、拒绝原因回传（tests/lan 25/25）；A3 protocol.js parsePairUri 支持 http(s)://…/pair（tests/protocol 23/23）。波 A 后全量 328/328。
+- 波 B：core.js + index.js 状态机与 RPC（tests/pair-flow 新 24/24、rpc-contract 8/8、lan-rpc 1/1、host-extra 47/47、task-lifecycle 32/32）。波 B 后全量 359/359。
+- 波 C（并行）：C1 client.js（tests/client 98/98、branding 9/9、package.json inject）；C2 dshgo.js + tests/dshgo 54/54 + views/pluribus.json。C 后全量 426/426。主会话补 11.1 固定态「离开页面仍每 10 分钟轮换」的模块级 rotator + 测试（client 99/99）→ **427/427**。
+- 主会话：lan.js GET /pair 页面 + tests/lan-http 新 5/5；发现信标 pairFlow:'inviter-codes' 能力位；protocol pairHttpUri / PAIR_CODE_TTL_MS / PAIR_INVITE_TTL_MS（10 分钟）；README / docs/DETAIL.md / 本文件。
+- 校验：`node --test tests/` → **427 tests / 427 pass / 0 fail**；`ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test tests/merge-roundtrip.test.mjs` → 1/1。
+
+**改了哪些文件**
+- Host：`src/host/discovery.js`（PAIR_ACCEPT_TYPE/PAIR_REJECT_TYPE、validatePairAccept/validatePairReject、respond()、pair.accept/reject 分发、invite flow、beacon pairFlow 能力位、DEFAULT_INVITE_TTL_MS=10min）、`src/host/lan.js`（dialing 键 `host:port:pairCode`、PAIR_CONNECT_TIMEOUT_MS=8000、connectFailure/lastFailure、_rejectConn 带原因 + lan.reject、acceptLanHello 兼容 boolean 与 `{ok,reason}`、GET /pair 自包含 HTML 页面）、`src/host/core.js`（见下）、`src/host/dshgo.js`（配对卡片三态、粘贴 URL、同意/拒绝独立、邀请条目不再 reject、到达时尝试置前）、`index.js`（RPC 新契约）、`src/shared/protocol.js`（pairHttpUri、TTL 常量、parsePairUri http 形式）、`package.json`（dsh.client.inject 增加 ui-input-trigger + ui-settings-account；version 未动）。
+- Client：`client.js`（PairRequestOverlay 双模式、管理页配对信息卡/固定/10 分钟刷新/已过期 vs 已失效、outgoing 邀请、粘贴链接、个人信息卡、@ InputTriggerSource chip+lexicon、pair.fail.* zh/en）、`views/pluribus.json`。
+- 测试：`tests/discovery.test.mjs`、`tests/lan.test.mjs`、`tests/lan-http.test.mjs`（新）、`tests/protocol.test.mjs`、`tests/pair-flow.test.mjs`（新）、`tests/rpc-contract.test.mjs`、`tests/lan-rpc.test.mjs`、`tests/host-extra.test.mjs`、`tests/task-lifecycle.test.mjs`、`tests/rename-compat.test.mjs`、`tests/client.test.mjs`、`tests/branding.test.mjs`、`tests/dshgo.test.mjs`。
+- 文档：`README.md`（配对说明改为「一端出码、一端输码」；测试数改引用本文件）、`docs/DETAIL.md`、`views/pluribus.json` 配对文案、本文件。
+
+**配对重做（接口/行为）**
+- `core.invitePair({deviceId})`：不要求也不生成码；记录 outgoing（`to:{deviceId,name,host,port,lanPort,lanAddrs}`、`status:'pending'`、`legacy`）并带 `flow:'inviter-codes'`；`discovery.invite()` 返回 null → 抛 `invite not delivered`（不落记录）；返回 `{inviteId, delivered:true, legacy}`。`legacy:true`（beacon 无 pairFlow）时 UI 明确提示「对方版本较旧，请改用二维码/手动方式」。
+- `core.respondPairInvite({inviteId, accept})`：忽略 code。accept:true → `newLanPairCode({force:true})` + UDP 单播 `pair.accept`（本机 lanPort/lanAddrs/deviceId）；返回 `{ok:true, code, uri, endpoints, expiresAt}`（已被接受时幂等返回同码 `alreadyAccepted:true`）；邀请保留为 `status:'accepted'`+`code`，直到对方拨号成功（acceptLanHello 移除 incoming）或过期。accept:false → UDP `pair.reject`，清掉该邀请正在用的码并删除邀请。accept 永远不 lan.connect。
+- `core.pairWithInvite({inviteId, code})`：从 outgoing 取端点 → `lan.connect(host, port, null, code)`；失败保留邀请并返回 `{ok:false, reason, error}`（reason：invite-missing / not-accepted / code-required / no-endpoint / lan-off / no-code-open / code-expired / code-burned / code-mismatch / blocked / missing-signature / bad-signature / timeout / unreachable）；成功删记录 + joinDefaultRoomFor + syncRoomHistoryAfterConnect，返回 `{ok:true, deviceId}`。
+- `core.onPairAccept/onPairReject`：更新 outgoing 为 accepted（带对方端点）或删除 + `lastPairRejection`。`listPairInvites()` incoming（带 status/flow/code），新增 `listOutgoingPairInvites()`。
+- `acceptLanHello` 返回 `{ok, reason}` 并逐条 `log.warn`：blocked / no-code-open / code-mismatch / code-expired / code-burned / missing-signature / bad-signature（unknown-peer / accept-error 在 lan.js 兜底），lan.js `_rejectConn(conn, reason)` 带原因并回 `lan.reject`，拨号方 `connectFailure()` 得到同一原因。
+- `status()` 加 `lanPairState:'open'|'none'|'expired'|'burned'`、`outgoingInvites`、`pairFailure`；`events.poll` 加 `outgoingInvites`、`pairFailure`、`lastPairRejection`。RPC：`pair.respond` 新返回体、新增 `pair.dial` / `pair.outgoing` / `pair.cancel`；`lan.pairCode {force}`。
+- 配对码与邀请 TTL 统一 10 分钟（`PAIR_CODE_TTL_MS = PAIR_INVITE_TTL_MS = DEFAULT_INVITE_TTL_MS`，测试断言三者一致）。`newLanPairCode({force:false})` 在有进行中 incoming（pending 或 accepted 未拨号）时保留原码；`force:true`（手动刷新）才换。10 次错码作废（burned）与过期（expired）分开显示。
+- `/pair` 页面（lan.js GET /pair）：自包含 HTML、无脚本无外部资源；**只回显链接自带参数并做 HTML 转义**，不读本机当前码/私钥/凭据；带 code 显示地址+码，不带 code 提示「请在设备上生成配对码」；其他路径仍 404。二维码与 pairInfo().uri 统一为 `http://<host>:<port>/pair?host=…&port=…&code=…&deviceId=…`，`pluribus://pair?…` 继续兼容为 `pluribusUri`。
+- `pairUri` 旧形式保留；tests/lan-http 5 项覆盖 http 往返、转义、无码不泄露、404。
+
+**邀请弹窗 / 管理页 / 手机面板**
+- 11.2 最终采用「先点同意才出码」（较晚的合集说明为准）：被邀请方弹窗初始只有 同意/拒绝（无输入框、不显示本机码）；同意 → 弹窗不关闭，显示返回的 6 位码 + 「已同意，等待对方输入配对码」；拒绝 → 不生成码并关闭；过期 → 「邀请已过期」。邀请方一发邀请立即弹窗：pending 显示「等待对方同意…」且输入/配对禁用；accepted 后输入码点「配对」→ `pair.dial`；拒绝 → 关闭并提示「对方拒绝了配对邀请」；取消 → `pair.cancel`。
+- 管理页：配对信息卡（设备名/ID/LAN 地址/6 位码/二维码+http URL、「刷新」force、全局一份「固定」开关）；未固定进页生成一次码、停留每 10 分钟轮换、离开清定时器；已固定进出不换码、离开页面后仍由模块级 rotator 每 10 分钟轮换（回来页面由页内 refresher 接管）；有 incoming pending/accepted 时不自动换码；过期/失效分别提示。incoming 行 pending 只有同意/拒绝，accepted 显示大码+等待；新增 outgoing 行（等待 / 已同意输入码 / 旧版提示 / 取消）；新增「粘贴配对链接」输入（http 或 pluribus，内联 parsePairUri）；手动失败用 `pairFailure` 具体原因。
+- 个人信息卡：`ctx.remote.account` 只读（getState → getProfile，带 client metadata）；显示用户名（name ?? contact ?? 未登录）、用户 ID、头像（加载失败回退首字母圆形）；「扫描添加」定位到配对卡；服务缺失/未登录/失败分别提示；不写 state.json、不发 core/relay。`dsh.client.inject` 增加 ui-settings-account（branding 测试钉住 7 项数组）。
+- DSH Go 面板（手机）：配对 tab 顶部状态驱动配对卡（incoming pending：同意/拒绝；incoming accepted：本机码+等待；outgoing accepted：「对方已同意，请输入配对码」+ 单字段表单 `dialInvite`；outgoing pending：「等待对方同意…」；无邀请不显示卡）；`caps.components` 有 dialog|sheet|modal 才包一层，否则内联 stack（真实构建没有）；邀请条目 action 改为 acceptInvite（不再默认拒绝）；独立 `acceptCard/rejectCard`；新增「粘贴配对 URL」单字段表单（parsePairUri → pairViaLan）；`dialInvite`、`cancelInvite` 用具体失败原因；节点预算每状态 ≤120、深 ≤8、快照 ≤32KiB。池内 `dshGo` 无 open/emit（只有 panel/on/refresh），邀请到达只能 `dshGo.refresh()` 重取视图，**不能把面板顶到前台**（已尽力链：open/emit/effect，都没有则 refresh；待 bridge 提供）。
+
+**@ 提及变蓝（DSH composer 的 trigger source，不动 DSH 源码）**
+- 在 `client.js` apply 里用嵌套 `ctx.inject(['inputTriggers'], …)` 注册 source（trigger '@'、name 'pluribus'、showGroupTitle false）；模块级 `inject` 仍为 `['slots','connection','locale']`，inputTriggers 缺失不抛错、其余槽位照常。候选复用 `memberSections`+`flattenMembers`（全体成员/分组/设备，按 query 过滤），空缓存时补一次 `events.poll` 并遵守 `signal.aborted`；`onPick` 返回 `{insert:{source:'pluribus', ref:'@名字', label:'名字', clipboardText:'@名字'}}`（无 appearance → 渲染 @ 标记；clipboardText 就是 pluribus mention token，提交展开后 parseMentions 仍能解析）。
+- `lexicon()` 只返回纯 ASCII 名字/deviceId/ASCII 组名（`^[A-Za-z0-9_-]+$`），同步、零 fetch、畸形快照不清空旧缓存；缓存变化通知 `subscribeLexicon` 监听者；`warm()` 预热一次。含中文（如「GO之飞鱼」）走原生 @ 菜单选中的 chip；手输中文名仍是白字（DSH 的 scanTextRefs 正则只匹配 `[\w-]+`，不动 DSH）。
+- 我们自己的 `@` 按钮 / 成员浮层 / `insertPlainMention` 未改：仍插纯文本（ASCII 名会因 lexicon 变蓝，中文名仍白字）。改成 chip 需要 session 作用域 ctx，留到下一轮。
+
+**真机 / 未验证（如实）**
+- 本轮**未做真机验收**：未重启 DSH（Host 改动不热重载，需重启）；client.js 需刷新 Web GUI。真机待验：手机↔电脑双向邀请（各只输一次码）、故意输错码/不生成码/拉黑后桌面日志出现对应原因、手机点邀请条目不再拒绝、`/pair` 页面手机相机扫码打开与粘贴配对、配对卡固定/取消/手动刷新/10 分钟自动刷新、个人信息卡真实账号显示、原生 @ 菜单里 pluribus 分组观感、chip 不可就地编辑/整颗删除是否可接受、提交后 chip 展开的 mention 仍被 parseMentions 解析、candidates 抛错表现。
+- 无法本机验证：DSH Go 真实 bridge 的 on(id)/v2 form/refresh/是否能把面板置前（bridge 无 open）；账号资料只在桌面 Web GUI 可用，手机 DSH Go 拿不到（未验证）。
+- 未做（下一轮）：手稿第 4 张协作页（多选 agent 累积「已被选择」、「经理」汇总、锁定开关）；成员浮层纯文本插入改 chip（需 session 作用域 ctx）。
+
+**顺手改了/发现**
+- `views/pluribus.json` 静态兜底与 README/DETAIL 的配对说明改为「一端出码、一端输码」+ 10 分钟 + 粘贴 URL。
+- 旧断言按新固定契约逐条更新（invitePair 返回体、respondPairInvite 不再收 code/不 lan.connect、acceptLanHello 返回 `{ok,reason}`、pairInfo().uri 改 http 等），均在各自测试文件里保留了等价/更强的断言；无「删断言换绿」。
+
 ## 最新状态（2026-12-23，v0.3.0 返工：@ 派发 · 原生会话承载 · 自动发现配对）
 
 按 [REWORK v3](pluribus-REWORK-PLAN-v3.md) 执行，按波次串行派发子代理（W1 protocol/transport/surface-a 并行 → W2 core-a → W3 core-b → W4 surface-b/client/dshgo 并行 → W5 主会话集成）。

@@ -105,6 +105,30 @@ test('client bundle registers pluribus slots and uses the new brand + locale key
   assert.match(src, /conn\.rpc\.call\('\/api', 'pluribus'/)
 })
 
+test('client boot manifest pins the exact dsh.client.inject list (input-trigger + account UI rows included)', () => {
+  // Order is the boot dependency list: the two appending rows are the client
+  // plugins whose services this bundle reaches for (ctx.inputTriggers via a
+  // nested inject; ctx.remote.account via the ui-settings-account package).
+  assert.equal(pkg.version, '0.3.0', 'version untouched')
+  assert.equal(pkg.dsh.client.platform, 'web')
+  assert.equal(pkg.dsh.client.immediately, true)
+  assert.deepEqual(pkg.dsh.client.inject, [
+    '@deepseek-ai/dsh-client-connection',
+    '@deepseek-ai/dsh-client-locale',
+    '@deepseek-ai/dsh-client-ui-conversation',
+    '@deepseek-ai/dsh-client-ui-chat',
+    '@deepseek-ai/dsh-client-ui-session',
+    '@deepseek-ai/dsh-client-ui-input-trigger',
+    '@deepseek-ai/dsh-client-ui-settings-account',
+  ])
+  // The bundle's own module-level inject stays minimal; the trigger service is
+  // reached through a nested ctx.inject(['inputTriggers'], …), not declared here.
+  const src = read('client.js')
+  assert.match(src, /inject: \['slots', 'connection', 'locale'\]/)
+  assert.match(src, /ctx\.inject\(\['inputTriggers'\]/)
+  assert.match(src, /registerSource\(mentionSource\)/)
+})
+
 test('docs and detail are rebranded, no stale title or docs link', () => {
   const readme = read('README.md')
   assert.match(readme, /# Pluribus（同乐者）/)

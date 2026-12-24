@@ -87,7 +87,8 @@ test('a LAN hello from an unknown device is refused', async () => {
   const c = makeCore('Solo-Test', await freePort(), 1)
   await c.start()
   try {
-    assert.equal(c.acceptLanHello('stranger', { name: 'Mallory' }), false)
+    // acceptLanHello now reports WHY a hello was refused (lan.js rejects with the reason).
+    assert.deepEqual(c.acceptLanHello('stranger', { name: 'Mallory' }), { ok: false, reason: 'no-code-open' })
     assert.equal(c.state.peers.stranger, undefined)
   } finally {
     c.stop()
@@ -109,13 +110,13 @@ test('LAN hello 需要签名：已知设备伪造 deviceId 无签名会被拒；
   const pub = peer.card().publicKey
   core.state.peers[peer.deviceId] = { deviceId: peer.deviceId, name: 'Peer', publicKey: pub, transport: 'relay' }
   // forged / missing proof rejected
-  assert.equal(core.acceptLanHello(peer.deviceId, { ts: Date.now(), sig: 'forged', card: { name: 'Peer', publicKey: pub } }), false)
-  assert.equal(core.acceptLanHello(peer.deviceId, { card: { name: 'Peer', publicKey: pub } }), false, 'no proof rejected')
+  assert.deepEqual(core.acceptLanHello(peer.deviceId, { ts: Date.now(), sig: 'forged', card: { name: 'Peer', publicKey: pub } }), { ok: false, reason: 'bad-signature' })
+  assert.deepEqual(core.acceptLanHello(peer.deviceId, { card: { name: 'Peer', publicKey: pub } }), { ok: false, reason: 'missing-signature' }, 'no proof rejected')
   // real signature from the peer's own key accepted
   const proof = peer.lanHelloProof()
-  assert.equal(core.acceptLanHello(peer.deviceId, { ...proof, card: { name: 'Peer', publicKey: pub } }), true)
+  assert.deepEqual(core.acceptLanHello(peer.deviceId, { ...proof, card: { name: 'Peer', publicKey: pub } }), { ok: true, reason: '' })
   // an unknown device is still rejected outright
-  assert.equal(core.acceptLanHello('stranger', { ...proof }), false)
+  assert.deepEqual(core.acceptLanHello('stranger', { ...proof }), { ok: false, reason: 'no-code-open' })
 })
 
 test('room 消息签名：自己发的消息带 sig；有公钥的 peer 伪造/无签名被丢弃，真签名通过', async (t) => {
@@ -174,10 +175,12 @@ test('LAN 配对码：生成后可用一次；错码被拒；用码 hello 可让
   assert.equal(a.status().lanPairOpen, false)
   // unknown device can join with a fresh code
   const code2 = a.newLanPairCode()
-  assert.equal(a.acceptLanHello(b.deviceId, { name: 'B', card: { name: 'B' }, pairCode: code2 }), true)
+  assert.deepEqual(a.acceptLanHello(b.deviceId, { name: 'B', card: { name: 'B' }, pairCode: code2 }), { ok: true, reason: '' })
   assert.ok(a.state.peers[b.deviceId], 'peer known after pairing')
-  // an unknown device with a wrong code is rejected
-  assert.equal(a.acceptLanHello('stranger', { name: 'S', card: { name: 'S' }, pairCode: '111111' }), false)
+  // an unknown device with a wrong code is rejected, with the concrete reason
+  // (a code must be open first, otherwise the reason is no-code-open)
+  a.newLanPairCode()
+  assert.deepEqual(a.acceptLanHello('stranger', { name: 'S', card: { name: 'S' }, pairCode: '111111' }), { ok: false, reason: 'code-mismatch' })
 })
 
 test('LAN 配对码 10 分钟后过期（lanPairExpiresIn=0，takeLanPairCode 返回 false）', async (t) => {
@@ -248,7 +251,7 @@ test('LAN hello 的 card 不能替换已信任的公钥（防密钥替换攻击�
   const proof = b.lanHelloProof()
   // B's hello tries to substitute evil's public key in its card
   const ok = a.acceptLanHello(b.deviceId, { ...proof, card: { name: 'B', publicKey: evil.card().publicKey } })
-  assert.equal(ok, true, 'signature by the known key still verifies')
+  assert.deepEqual(ok, { ok: true, reason: '' }, 'signature by the known key still verifies')
   assert.equal(a.state.peers[b.deviceId].publicKey, b.card().publicKey, 'trusted public key must not be replaced by the card')
 })
 
@@ -527,4 +530,253 @@ test('0.5 真实 core：pairCode 拨号（expectDeviceId=null）成功后，双�
   assert.equal(b.lan.send(a.deviceId, { type: 'card', card: { ...b.card(), name: 'NullPairB-renamed' } }), true)
   assert.equal(await waitUntil(() => a.state.peers[b.deviceId]?.name === 'NullPairB-renamed'), true,
     'acceptor receives dialer frames')
+})
+
+// ---------------------------------------------------------------------------
+// Pairing dial identity, timeouts and rejection reasons
+// ---------------------------------------------------------------------------
+const { PAIR_CONNECT_TIMEOUT_MS } = await import('../src/host/lan.js')
+const { createServer: createHttpServer } = await import('node:http')
+const { createHash } = await import('node:crypto')
+
+/** Raw TCP listener that accepts connections and never speaks (for dial timeouts). */
+async function listenSilent() {
+  const sockets = new Set()
+  const srv = createNetServer((sock) => { sockets.add(sock); sock.on('close', () => sockets.delete(sock)) })
+  await new Promise((resolve, reject) => { srv.once('error', reject); srv.listen(0, '127.0.0.1', resolve) })
+  return {
+    port: srv.address().port,
+    close: () => { for (const s of sockets) s.destroy(); srv.close() },
+  }
+}
+
+/** Minimal raw WebSocket server that records the hello and lets the test decide the reply. */
+async function listenRawWs(onHello) {
+  const sockets = new Set()
+  const srv = createHttpServer((req, res) => { res.writeHead(404); res.end() })
+  srv.on('upgrade', (req, socket) => {
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
+    const key = req.headers['sec-websocket-key']
+    const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+    let buf = Buffer.alloc(0)
+    socket.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk])
+      while (buf.length >= 2) {
+        const opcode = buf[0] & 0x0f
+        let len = buf[1] & 0x7f
+        let offset = 2
+        const masked = (buf[1] & 0x80) !== 0
+        if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); offset = 4 }
+        if (buf.length < offset + (masked ? 4 : 0) + len) return
+        let mask = null
+        if (masked) { mask = buf.subarray(offset, offset + 4); offset += 4 }
+        const payload = Buffer.from(buf.subarray(offset, offset + len))
+        if (mask) for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i % 4]
+        buf = buf.subarray(offset + len)
+        if (opcode === 0x1) {
+          let msg = null
+          try { msg = JSON.parse(payload.toString('utf8')) } catch { /* ignore */ }
+          onHello(msg, socket)
+        }
+      }
+    })
+  })
+  await new Promise((resolve, reject) => { srv.once('error', reject); srv.listen(0, '127.0.0.1', resolve) })
+  return {
+    port: srv.address().port,
+    close: () => { for (const s of sockets) s.destroy(); srv.close() },
+  }
+}
+
+/** Write one unmasked text frame from a raw server socket. */
+function wsSendText(socket, obj) {
+  const payload = Buffer.from(JSON.stringify(obj), 'utf8')
+  const len = payload.length
+  let header
+  if (len < 126) { header = Buffer.from([0x81, len]) }
+  else if (len < 65536) { header = Buffer.alloc(4); header[0] = 0x81; header[1] = 126; header.writeUInt16BE(len, 2) }
+  else { header = Buffer.alloc(10); header[0] = 0x81; header[1] = 127; header.writeBigUInt64BE(BigInt(len), 2) }
+  socket.write(Buffer.concat([header, payload]))
+}
+
+test('配对拨号与后台重连同一 host:port 不共享 in-flight promise；dialing 键区分 pairCode', async (t) => {
+  const serverStub = stubCore('conc-srv')
+  const { transport: server, port } = await listenTransport(serverStub.core)
+  t.after(() => server.stop())
+  const { transport: client } = await listenTransport(stubCore('conc-cli').core)
+  t.after(() => client.stop())
+
+  const code = '654321'
+  const pairP = client.connect('127.0.0.1', port, null, code)
+  const plainP = client.connect('127.0.0.1', port, 'conc-srv')
+  assert.notEqual(pairP, plainP, 'pairing and plain dials must not return the same in-flight promise')
+  const keys = [...client.dialing.keys()].sort()
+  assert.deepEqual(keys, [`127.0.0.1:${port}:`, `127.0.0.1:${port}:${code}`].sort(),
+    'dialing keys are host:port:pairCode (empty when no code)')
+  assert.equal(client.dialing.size, 2, 'both distinct dials are tracked')
+  // A duplicate of the same key still joins the same in-flight promise.
+  assert.equal(client.connect('127.0.0.1', port, null, code), pairP, 'same key reuses its own in-flight dial')
+  assert.equal(client.dialing.size, 2)
+
+  const results = await Promise.all([pairP, plainP])
+  assert.deepEqual(results, [true, true], 'both dials settle')
+  assert.equal(client.dialing.size, 0, 'dialing cleared after settle')
+  assert.equal(serverStub.calls.hellos.some(h => h.msg.pairCode === code), true, 'pairing hello carried the code')
+  assert.equal(serverStub.calls.hellos.some(h => h.msg.pairCode === undefined), true, 'plain hello carried no code')
+})
+
+test('超时：配对口令拨号用 pairConnectTimeoutMs（默认 8s），普通拨号用 connectTimeoutMs', async (t) => {
+  assert.equal(PAIR_CONNECT_TIMEOUT_MS, 8000, 'exported pair timeout default is 8s')
+  // Defaults: background 4s, pairing 8s.
+  const defaults = new (await import('../src/host/lan.js')).LanTransport(stubCore('defaults').core, { port: 0 })
+  assert.equal(defaults.connectTimeoutMs, 4000)
+  assert.equal(defaults.pairConnectTimeoutMs, 8000)
+  const { LanTransport: LT } = await import('../src/host/lan.js')
+  assert.equal(new LT(stubCore('explicit-both').core, { connectTimeoutMs: 150 }).pairConnectTimeoutMs, 150,
+    'explicit connectTimeoutMs applies to pairing dials too unless pairConnectTimeoutMs is given')
+  assert.equal(new LT(stubCore('explicit-pair').core, { connectTimeoutMs: 150, pairConnectTimeoutMs: 600 }).pairConnectTimeoutMs, 600,
+    'pairConnectTimeoutMs overrides')
+
+  const silent = await listenSilent()
+  t.after(() => silent.close())
+  const opts = { connectTimeoutMs: 150, pairConnectTimeoutMs: 600 }
+  const { transport: client } = await listenTransport(stubCore('to-cli').core, opts)
+  t.after(() => client.stop())
+
+  let started = Date.now()
+  assert.equal(await client.connect('127.0.0.1', silent.port, 'to-srv'), false, 'plain dial resolves false')
+  const plainElapsed = Date.now() - started
+  assert.ok(plainElapsed >= 120 && plainElapsed < 550, `plain dial used connectTimeoutMs=150 (took ${plainElapsed}ms)`)
+  assert.equal(client.connectFailure('127.0.0.1', silent.port), 'timeout')
+
+  started = Date.now()
+  assert.equal(await client.connect('127.0.0.1', silent.port, null, '123456'), false, 'pairing dial resolves false')
+  const pairElapsed = Date.now() - started
+  assert.ok(pairElapsed >= 520 && pairElapsed < 3000, `pairing dial used pairConnectTimeoutMs=600 (took ${pairElapsed}ms)`)
+  assert.equal(client.connectFailure('127.0.0.1', silent.port, '123456'), 'timeout')
+  assert.equal(client.connectFailure('127.0.0.1', silent.port, '999999'), '', 'failure reason is per key (code)')
+  assert.equal(client.lastFailure?.reason, 'timeout')
+})
+
+test('拒绝原因传播：acceptor 返回 {ok:false,reason} → lan.reject → 拨号方 connectFailure 得到同因，且 acceptor 有 warn 日志', async (t) => {
+  for (const reason of ['code-mismatch', 'blocked']) {
+    const serverStub = stubCore(`rej-srv-${reason}`)
+    const warns = []
+    serverStub.core.log = { warn: (...a) => warns.push(a.join(' ')) }
+    serverStub.core.acceptLanHello = () => ({ ok: false, reason })
+    const { transport: server, port } = await listenTransport(serverStub.core)
+    t.after(() => server.stop())
+    const { transport: client } = await listenTransport(stubCore(`rej-cli-${reason}`).core)
+    t.after(() => client.stop())
+
+    assert.equal(await client.connect('127.0.0.1', port, null, '111111'), false, `rejected (${reason}) → false`)
+    assert.equal(client.connectFailure('127.0.0.1', port, '111111'), reason, 'dialer sees the acceptor reason')
+    assert.equal(client.connectFailure('127.0.0.1', port, '222222'), '', 'not attributed to another code')
+    assert.equal(server.isConnected(`rej-cli-${reason}`), false, 'rejected hello never adopted')
+    assert.equal(client.isConnected(`rej-srv-${reason}`), false, 'dialer never connected')
+    assert.equal(warns.some(w => w.includes(reason) && w.includes(`rej-cli-${reason}`)), true,
+      `acceptor warn line names the reason and peer deviceId (${reason})`)
+  }
+})
+
+test('_rejectConn 在 socket 上发送 lan.reject 并关闭；布尔 false 返回 → 回退原因 pair-rejected', async (t) => {
+  // Raw dialer: check the reject frame and warning directly.
+  const errorStub = stubCore('raw-srv')
+  const warns = []
+  errorStub.core.log = { warn: (...a) => warns.push(a.join(' ')) }
+  errorStub.core.acceptLanHello = () => false
+  const { transport: server, port } = await listenTransport(errorStub.core)
+  t.after(() => server.stop())
+  const received = []
+  let closedResolve
+  const closed = new Promise((r) => { closedResolve = r })
+  // Raw client over the built-in WebSocket, recording rejects.
+  const raw = new WebSocket(`ws://127.0.0.1:${port}/pluribus`)
+  raw.addEventListener('open', () => raw.send(JSON.stringify({ type: 'lan.hello', protocol: 1, deviceId: 'bool-cli', name: 'B' })))
+  raw.addEventListener('message', (ev) => { try { received.push(JSON.parse(String(ev.data))) } catch { /* ignore */ } })
+  raw.addEventListener('close', () => closedResolve())
+  await closed
+  assert.ok(received.some(m => m.type === 'lan.reject' && m.reason === 'pair-rejected'),
+    'raw hello with boolean false gets {"type":"lan.reject","reason":"pair-rejected"}')
+  assert.equal(warns.some(w => w.includes('LAN hello rejected (pair-rejected)') && w.includes('bool-cli')), true,
+    'acceptor logs concrete reason + deviceId')
+
+  // LanTransport dialer: boolean false → fallback reason pair-rejected.
+  const strict = stubCore('bool-srv', { accept: false })
+  const { transport: strictServer, port: strictPort } = await listenTransport(strict.core)
+  t.after(() => strictServer.stop())
+  const { transport: client2 } = await listenTransport(stubCore('bool-cli2').core)
+  t.after(() => client2.stop())
+  assert.equal(await client2.connect('127.0.0.1', strictPort, null, '000000'), false)
+  assert.equal(client2.connectFailure('127.0.0.1', strictPort, '000000'), 'pair-rejected')
+})
+
+test('未知/不可达主机：connect 返回 false，connectFailure 为 unreachable；新拨号/成功后清空失败原因', async (t) => {
+  const { transport: client } = await listenTransport(stubCore('unreach-cli').core)
+  t.after(() => client.stop())
+  const deadPort = await freePort()
+  assert.equal(await client.connect('127.0.0.1', deadPort, 'ghost'), false)
+  assert.equal(client.connectFailure('127.0.0.1', deadPort), 'unreachable')
+  assert.equal(client.connectFailure('127.0.0.1', deadPort, '123456'), '', 'plain-key failure not visible under a code')
+
+  // A failed pairing dial records its own key.
+  assert.equal(await client.connect('127.0.0.1', deadPort, null, '123456'), false)
+  assert.equal(client.connectFailure('127.0.0.1', deadPort, '123456'), 'unreachable')
+
+  // Success clears that key's prior failure; another key keeps its own.
+  const serverStub = stubCore('clear-srv')
+  const { transport: server, port } = await listenTransport(serverStub.core)
+  t.after(() => server.stop())
+  assert.equal(await client.connect('127.0.0.1', port, 'clear-srv'), true)
+  assert.equal(client.connectFailure('127.0.0.1', port), '', 'success clears failure')
+  assert.equal(await client.connect('127.0.0.1', deadPort, null, '123456'), false)
+  assert.equal(client.connectFailure('127.0.0.1', deadPort, '123456'), 'unreachable')
+})
+
+test('失败原因可由 bare 原始服务端注入任意 reason（含未知值原样透传），缺省/非法 reason 回退 pair-rejected', async (t) => {
+  const seen = []
+  const fake = await listenRawWs((msg, socket) => {
+    seen.push(msg)
+    if (msg?.type !== 'lan.hello') return
+    wsSendText(socket, { type: 'lan.reject', reason: msg.pairCode === '777777' ? 'code-burned' : 123 })
+    socket.end()
+  })
+  t.after(() => fake.close())
+  const { transport: client } = await listenTransport(stubCore('raw-cli').core)
+  t.after(() => client.stop())
+
+  assert.equal(await client.connect('127.0.0.1', fake.port, null, '777777'), false)
+  assert.equal(client.connectFailure('127.0.0.1', fake.port, '777777'), 'code-burned')
+  assert.equal(seen[0].pairCode, '777777', 'raw accept recorded the pairCode in hello')
+  assert.equal(await client.connect('127.0.0.1', fake.port, null, '888888'), false)
+  assert.equal(client.connectFailure('127.0.0.1', fake.port, '888888'), 'pair-rejected', 'non-string reason falls back')
+})
+
+test('拨号方失败原因：welcome 协议不对 → bad-welcome；deviceId 不匹配 → device-mismatch；成功后清除旧失败', async (t) => {
+  let mode = 'bad-protocol'
+  const raw = await listenRawWs((msg, socket) => {
+    if (msg?.type !== 'lan.hello') return
+    if (mode === 'bad-protocol') wsSendText(socket, { type: 'lan.welcome', protocol: 99, deviceId: 'raw-peer' })
+    else if (mode === 'mismatch') wsSendText(socket, { type: 'lan.welcome', protocol: 1, deviceId: 'other-peer', name: 'Other' })
+    else wsSendText(socket, { type: 'lan.welcome', protocol: 1, deviceId: 'raw-peer', name: 'RawPeer' })
+  })
+  t.after(() => raw.close())
+  const clientStub = stubCore('welcome-cli')
+  const { transport: client } = await listenTransport(clientStub.core)
+  t.after(() => client.stop())
+
+  mode = 'bad-protocol'
+  assert.equal(await client.connect('127.0.0.1', raw.port, null, '111111'), false)
+  assert.equal(client.connectFailure('127.0.0.1', raw.port, '111111'), 'bad-welcome')
+
+  mode = 'mismatch'
+  assert.equal(await client.connect('127.0.0.1', raw.port, 'wanted-peer'), false)
+  assert.equal(client.connectFailure('127.0.0.1', raw.port), 'device-mismatch')
+
+  mode = 'good'
+  assert.equal(await client.connect('127.0.0.1', raw.port, 'wanted-peer'), false, 'welcome for other-peer rejected')
+  assert.equal(await client.connect('127.0.0.1', raw.port, 'raw-peer'), true, 'matching welcome accepted')
+  assert.equal(client.connectFailure('127.0.0.1', raw.port), '', 'success clears prior failure on the same key')
 })

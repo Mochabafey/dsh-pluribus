@@ -9,18 +9,33 @@ import { randomUUID, createHash, generateKeyPairSync, sign as cryptoSign, verify
 import { homedir, hostname, networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { LanTransport } from './lan.js'
-import { DiscoveryService } from './discovery.js'
+import { DiscoveryService, PAIR_INVITE_TYPE, PAIR_ACCEPT_TYPE, PAIR_REJECT_TYPE } from './discovery.js'
 import {
   PROTOCOL, RELAY, FRAME, MSG, TASK, newId, now, parseMentions, formatForSession,
-  truncate, redactSecrets, stripMentions, resolveTargets, pairUri,
+  truncate, redactSecrets, stripMentions, resolveTargets, pairUri, pairHttpUri,
+  PAIR_CODE_TTL_MS, PAIR_INVITE_TTL_MS,
 } from '../shared/protocol.js'
 
 /** A peer counts as online when we heard from it within this window. */
 const ONLINE_TTL_MS = 30_000
 /** Default interval for re-dialing known LAN endpoints. */
 const DIAL_INTERVAL_MS = 12_000
-/** Pair invites expire after five minutes. */
-const PAIR_INVITE_TTL_MS = 5 * 60 * 1000
+/** Pair invites and pairing codes share the 10-minute TTL from protocol.js. */
+const PAIR_ACCEPT_TTL_MS = PAIR_INVITE_TTL_MS
+const PAIR_FAILURE_TEXT = {
+  'no-code-open': '对方尚未生成配对码，请让对方点「同意」',
+  'code-expired': '配对码已过期，请让对方刷新配对码',
+  'code-burned': '配对码已失效，请让对方重新生成',
+  'code-mismatch': '配对码不正确',
+  blocked: '已被对方拉黑',
+  'missing-signature': '身份校验失败',
+  'bad-signature': '身份校验失败',
+  timeout: '连接超时',
+}
+/** User-facing (Chinese) message for a LAN/pair failure reason. */
+function pairFailureMessage(reason) {
+  return PAIR_FAILURE_TEXT[reason] || '无法连接到对方设备（地址不可达）'
+}
 /** Local-only status for an outbound mention task (TASK has no `sent` value). */
 const TASK_SENT = 'sent'
 const DEFAULT_COMMAND_WHITELIST = ['goal', 'plan']
@@ -106,6 +121,8 @@ const DEFAULT_STATE = () => ({
   tasks: {},          // taskId -> Task
   reads: {},          // roomId -> last seq this device's human has seen
   lanPairCode: '',    // one-time LAN pairing code (empty = closed)
+  lanPairBurned: false, // the last code was invalidated after 10 wrong guesses
+  lastPairRejection: null, // { inviteId, deviceId, name, at } — the peer said no
   peers: {},          // deviceId -> DeviceCard
   outbox: [],         // pending relay frames (when disconnected)
   groups: {},         // groupId -> shared group (synced in P1)
@@ -153,6 +170,7 @@ export class PluribusCore {
     this.lanAddrs = []
     this.discovery = null
     this.dialTimer = null
+    this.lastPairFailure = null // { reason, message, at, deviceId? } — last failed dial (not persisted)
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -357,99 +375,192 @@ export class PluribusCore {
     } catch { return false }
   }
 
-  /** Generate a fresh 6-digit LAN pairing code (valid 10 minutes, or until used). */
-  newLanPairCode() {
+  /**
+   * An incoming invite still in progress (pending or accepted-but-not-yet-paired)
+   * owns the code it is showing: auto/rotating calls must not replace it.
+   * Outgoing invites never hold a code and do not block rotation.
+   */
+  hasLiveIncomingInvite() {
+    return Object.values(this.state.pendingInvites || {}).some((invite) => {
+      if (!invite || invite.direction !== 'in') return false
+      if (invite.status !== 'pending' && invite.status !== 'accepted') return false
+      return Number.isFinite(Number(invite.expiresAt)) && Number(invite.expiresAt) > now()
+    })
+  }
+
+  /**
+   * Generate a fresh 6-digit LAN pairing code (valid PAIR_CODE_TTL_MS = 10 min, or until used).
+   * `{ force: false }` keeps the current open code while an incoming invite is in
+   * progress (spec 11.1: entering the page / periodic refresh must not rotate the
+   * code that invite is using). Manual refresh passes `{ force: true }`.
+   */
+  newLanPairCode(options = {}) {
+    const force = options?.force === true
+    const open = Boolean(this.state.lanPairCode)
+      && !(this.state.lanPairCodeExpiresAt && now() > this.state.lanPairCodeExpiresAt)
+    if (!force && this.hasLiveIncomingInvite() && open) return String(this.state.lanPairCode)
     const code = String(100000 + Math.floor(Math.random() * 900000))
     this.state.lanPairCode = code
     this.state.lanPairCodeAt = now()
-    this.state.lanPairCodeExpiresAt = now() + 10 * 60 * 1000
+    this.state.lanPairCodeExpiresAt = now() + PAIR_CODE_TTL_MS
+    this.state.lanPairBurned = false
+    this.state.lanPairFails = 0
     this.scheduleSave()
     return code
   }
 
+  /** Distinguish an open code from one that expired or was burned by wrong guesses. */
+  lanPairState() {
+    const code = String(this.state.lanPairCode || '')
+    if (code && !(this.state.lanPairCodeExpiresAt && now() > this.state.lanPairCodeExpiresAt)) return 'open'
+    if (this.state.lanPairBurned) return 'burned'
+    if (code) return 'expired'
+    return 'none'
+  }
+
   /**
-   * What the other device needs to pair with us: the LAN address + code + a
-   * `pluribus://pair?...` URI (the Web GUI renders that URI as a QR code).
-   * `uri` is "" while no code is open, because a URI without a code is useless.
+   * What the other device needs to pair with us: the LAN address + code + the
+   * `http://<host>:<port>/pair?...` link (the Web GUI renders that URI as a QR code).
+   * `uri` is "" while no code is open, because a link without a code is useless.
+   * `pluribusUri` keeps the legacy `pluribus://pair?...` form for compatibility.
    */
   pairInfo() {
     const port = Number(this.lanPort) || 0
     const host = this.lanAddrs?.[0]?.address || ''
-    const open = Boolean(this.state.lanPairCode)
-      && !(this.state.lanPairCodeExpiresAt && now() > this.state.lanPairCodeExpiresAt)
+    const state = this.lanPairState()
+    const open = state === 'open'
     const code = open ? String(this.state.lanPairCode) : ''
     return {
       code,
       host,
       port,
       deviceId: this.deviceId,
+      state,
       expiresAt: open ? Number(this.state.lanPairCodeExpiresAt) || 0 : 0,
       endpoints: (this.lanAddrs || []).map(a => (port ? `${a.address}:${port}` : a.address)),
-      uri: host && port && code ? pairUri({ host, port, code, deviceId: this.deviceId }) : '',
+      uri: host && port && code ? pairHttpUri({ host, port, code, deviceId: this.deviceId }) : '',
+      pluribusUri: host && port && code ? pairUri({ host, port, code, deviceId: this.deviceId }) : '',
     }
+  }
+
+  /**
+   * Verify a typed LAN pairing code. Returns one of:
+   *   'ok' | 'no-code-open' | 'code-expired' | 'code-burned' | 'code-mismatch'
+   * A wrong guess increments lanPairFails; the 10th wrong guess burns the code.
+   */
+  verifyLanPairCode(code) {
+    if (!this.state.lanPairCode) return this.state.lanPairBurned ? 'code-burned' : 'no-code-open'
+    if (this.state.lanPairBurned) return 'code-burned'
+    if (this.state.lanPairCodeExpiresAt && now() > this.state.lanPairCodeExpiresAt) {
+      this.state.lanPairCode = ''
+      this.state.lanPairCodeExpiresAt = 0
+      this.scheduleSave()
+      return 'code-expired'
+    }
+    if (String(code || '') !== String(this.state.lanPairCode)) {
+      this.state.lanPairFails = (Number(this.state.lanPairFails) || 0) + 1
+      if (this.state.lanPairFails >= 10) {
+        // Too many wrong guesses: burn the code (lanPairBurned keeps it distinguishable
+        // from a code that simply expired), the owner must generate a new one.
+        this.state.lanPairCode = ''
+        this.state.lanPairCodeExpiresAt = 0
+        this.state.lanPairFails = 0
+        this.state.lanPairBurned = true
+        this.log.warn?.('[pluribus] LAN pair code invalidated after 10 wrong guesses')
+        this.scheduleSave()
+        return 'code-burned'
+      }
+      this.scheduleSave()
+      return 'code-mismatch'
+    }
+    this.state.lanPairCode = ''
+    this.state.lanPairCodeExpiresAt = 0
+    this.state.lanPairFails = 0
+    this.state.lanPairBurned = false
+    this.scheduleSave()
+    return 'ok'
   }
 
   /** Consume the LAN pair code if it matches and has not expired. Returns true on success.
    *  After too many wrong guesses the code is invalidated to stop brute forcing. */
   takeLanPairCode(code) {
-    if (!this.state.lanPairCode) return false
-    if (this.state.lanPairCodeExpiresAt && now() > this.state.lanPairCodeExpiresAt) {
-      this.state.lanPairCode = ''
-      this.scheduleSave()
-      return false
-    }
-    if (String(code || '') !== String(this.state.lanPairCode)) {
-      this.state.lanPairFails = (Number(this.state.lanPairFails) || 0) + 1
-      if (this.state.lanPairFails >= 10) {
-        // Too many wrong guesses: burn the code, the owner must generate a new one.
-        this.state.lanPairCode = ''
-        this.state.lanPairFails = 0
-        this.log.warn?.('[pluribus] LAN pair code invalidated after 10 wrong guesses')
-      }
-      this.scheduleSave()
-      return false
-    }
-    this.state.lanPairCode = ''
-    this.state.lanPairCodeExpiresAt = 0
-    this.state.lanPairFails = 0
-    this.scheduleSave()
-    return true
+    return this.verifyLanPairCode(code) === 'ok'
   }
 
   /** A device is allowed to join our LAN socket if we know it via the relay (or it was already seen). */
   acceptLanHello(deviceId, msg) {
-    if (this.isBlocked(deviceId)) return false
+    if (this.isBlocked(deviceId)) {
+      this.log.warn?.(`[pluribus] LAN pair rejected: blocked: deviceId=${deviceId}`)
+      return { ok: false, reason: 'blocked' }
+    }
     const known = Boolean(this.state.peers[deviceId] || this.state.rooms && Object.values(this.state.rooms).some(r => (r.members || []).some(m => m.deviceId === deviceId)))
     if (!known) {
-      // A fresh pairing code from this device is an alternative trust path.
-      if (!this.takeLanPairCode(msg.pairCode)) return false
+      // A fresh pairing code from this device is the only trust path for a stranger.
+      const verdict = this.verifyLanPairCode(msg.pairCode)
+      if (verdict !== 'ok') {
+        const why = verdict === 'no-code-open' ? 'no pairing code is open' : verdict
+        this.log.warn?.(`[pluribus] LAN pair rejected: ${why}: deviceId=${deviceId}`)
+        return { ok: false, reason: verdict }
+      }
       if (msg.card) this.ensurePeerCard(deviceId, { ...msg.card, ...(this.state.peers[deviceId]?.publicKey ? { publicKey: this.state.peers[deviceId].publicKey } : {}), deviceId, name: msg.name || msg.card?.name })
       else this.ensurePeerCard(deviceId, { name: msg.name || deviceId })
       // A freshly paired device joins the default global room automatically.
       this.joinDefaultRoomFor(deviceId)
-      return true
+      // The inviter dialed us with the code we showed: the incoming invite(s) from
+      // this device are done and must leave the pending list.
+      this.removeIncomingInvitesFrom(deviceId)
+      return { ok: true, reason: '' }
     }
     // If we know the peer's public key (from its relay card), its LAN hello must be signed.
     const publicKey = this.state.peers[deviceId]?.publicKey || msg.card?.publicKey || ''
     if (publicKey) {
-      if (!msg.sig || !msg.ts) return false
-      const Age = Math.abs(now() - Number(msg.ts))
-      if (!Number.isFinite(Age) || Age > 10 * 60 * 1000) return false
+      if (!msg.sig || !msg.ts) {
+        this.log.warn?.(`[pluribus] LAN pair rejected: missing-signature: deviceId=${deviceId}`)
+        return { ok: false, reason: 'missing-signature' }
+      }
+      const age = Math.abs(now() - Number(msg.ts))
+      if (!Number.isFinite(age) || age > 10 * 60 * 1000) {
+        this.log.warn?.(`[pluribus] LAN pair rejected: bad-signature: deviceId=${deviceId}`)
+        return { ok: false, reason: 'bad-signature' }
+      }
       try {
         const key = createPublicKey(publicKey)
         const sig = Buffer.from(String(msg.sig), 'base64')
         const ok = PluribusCore.lanHelloChallenges(deviceId, Number(msg.ts)).some(challenge => {
           try { return cryptoVerify(null, Buffer.from(challenge), key, sig) } catch { return false }
         })
-        if (!ok) return false
-      } catch { return false }
+        if (!ok) {
+          this.log.warn?.(`[pluribus] LAN pair rejected: bad-signature: deviceId=${deviceId}`)
+          return { ok: false, reason: 'bad-signature' }
+        }
+      } catch {
+        this.log.warn?.(`[pluribus] LAN pair rejected: bad-signature: deviceId=${deviceId}`)
+        return { ok: false, reason: 'bad-signature' }
+      }
     }
     // A hello card may carry a name update but must never replace a public key we
     // already trust for this device (that would allow key substitution).
     const knownKey = this.state.peers[deviceId]?.publicKey
     if (msg.card) this.ensurePeerCard(deviceId, { ...msg.card, ...(knownKey ? { publicKey: knownKey } : {}), deviceId, name: msg.name || msg.card?.name })
     else this.ensurePeerCard(deviceId, { name: msg.name || deviceId })
-    return true
+    return { ok: true, reason: '' }
+  }
+
+  /** Drop incoming invites from this device (after it proved it holds our code / paired). */
+  removeIncomingInvitesFrom(deviceId) {
+    const id = String(deviceId || '')
+    if (!id || !this.state.pendingInvites) return 0
+    let removed = 0
+    for (const [inviteId, invite] of Object.entries(this.state.pendingInvites)) {
+      if (!invite || invite.direction !== 'in') continue
+      if (invite.from?.deviceId !== id) continue
+      delete this.state.pendingInvites[inviteId]
+      removed += 1
+    }
+    if (!removed) return 0
+    this.scheduleSave()
+    this.emit({ type: 'pair-invites', invites: this.listPairInvites() })
+    return removed
   }
 
   /** Dial a LAN peer using an address:port and the pairing code it shows. */
@@ -458,9 +569,18 @@ export class PluribusCore {
     const h = String(host || '').trim()
     const p = Number(port)
     if (!h || !Number.isInteger(p) || p < 1 || p > 65535) throw new Error('invalid host or port')
+    const typed = String(code || '').trim()
     // Resolves true once lan.welcome bound the real deviceId (and the peer card
     // is stored), false on a wrong/missing code or an unreachable host.
-    return this.lan.connect(h, p, null, code || '')
+    return this.lan.connect(h, p, null, typed).then((ok) => {
+      if (ok) {
+        this.lastPairFailure = null
+      } else {
+        const reason = this.lan.connectFailure?.(h, p, typed) || 'unreachable'
+        this.lastPairFailure = { reason, message: pairFailureMessage(reason), at: now() }
+      }
+      return Boolean(ok)
+    })
   }
 
   /** Register the card an acceptor sends back in lan.welcome (dialer side of pairing). */
@@ -473,6 +593,8 @@ export class PluribusCore {
     this.scheduleSave()
     // A newly paired device joins the default global room automatically.
     if (fresh) this.joinDefaultRoomFor(deviceId)
+    // The inviter dialed the device that accepted: its outgoing invite is done.
+    this.removeOutgoingInvitesTo(deviceId)
   }
 
   /** Mark how a peer was last reached (lan = direct, relay = forwarded). */
@@ -546,8 +668,12 @@ export class PluribusCore {
   // ---------------------------------------------------------------- discovery & pair invites
 
   listDiscovered() {
-    return this.discovery?.list() ?? []
+    return typeof this.discovery?.list === 'function' ? (this.discovery.list() ?? []) : []
   }
+
+  /** The last pair.reject we received on an outgoing invite (null when none). */
+  get lastPairRejection() { return this.state.lastPairRejection || null }
+  set lastPairRejection(value) { this.state.lastPairRejection = value || null }
 
   /** Hooks called by DiscoveryService (beacons are hints, never trust). */
   onDiscoveryBeacon(record) {
@@ -572,18 +698,26 @@ export class PluribusCore {
 
   /**
    * Send a unicast pair.invite to a discovered device (UDP, via DiscoveryService).
-   * The invite is untrusted on the wire: acceptance still needs the 6-digit code
-   * in lan.hello.pairCode. Returns { inviteId }.
+   * Flow (inviter-codes): the INVITED device answers `pair.accept`, shows the
+   * 6-digit code; the inviter (us) types it and calls pairWithInvite. Returns
+   * `{ inviteId, delivered:true, legacy }`; throws when the device is unknown or
+   * the datagram could not be handed to the socket (no outgoing record is kept).
    */
   invitePair({ deviceId } = {}) {
     if (!this.discovery) throw new Error('discovery is not running')
     const id = String(deviceId || '')
     if (!id) throw new Error('deviceId required')
+    const discovered = typeof this.discovery.list === 'function' ? (this.discovery.list() || []) : []
+    const record = discovered.find(r => r.deviceId === id)
+    if (!record) throw new Error(`device ${id} is not discovered`)
     const inviteId = newId('pinv-')
     const expiresAt = now() + PAIR_INVITE_TTL_MS
+    const lanAddrs = (Array.isArray(record.lanAddrs) ? record.lanAddrs : []).slice(0, 16)
+    const lanPort = Number(record.lanPort) || 0
     const invite = this.discovery.invite(id, {
       inviteId,
       expiresAt,
+      flow: 'inviter-codes',
       from: {
         deviceId: this.deviceId,
         name: this.deviceName,
@@ -592,28 +726,75 @@ export class PluribusCore {
         lanAddrs: this.lanAddrs.map(a => a.address),
       },
     })
-    if (!invite) throw new Error(`device ${id} is not discovered`)
+    if (!invite) throw new Error('invite not delivered')
     this.state.pendingInvites = this.state.pendingInvites || {}
     this.state.pendingInvites[inviteId] = {
       inviteId,
       direction: 'out',
-      to: { deviceId: id, name: this.discovery.list().find(r => r.deviceId === id)?.name || id },
+      to: {
+        deviceId: id,
+        name: record.name || id,
+        host: record.host || lanAddrs[0] || '',
+        port: Number(record.port) || lanPort,
+        lanPort,
+        lanAddrs,
+      },
       from: { deviceId: this.deviceId, name: this.deviceName },
       expiresAt: invite.expiresAt || expiresAt,
       createdAt: now(),
+      status: 'pending',
+      legacy: record.pairFlow !== 'inviter-codes',
     }
+    this.state.lastPairRejection = null
     this.scheduleSave()
     this.emit({ type: 'pair-invites', invites: this.listPairInvites() })
-    return { inviteId }
+    this.emit({ type: 'pair-outgoing', outgoingInvites: this.listOutgoingPairInvites() })
+    this.emitStatus()
+    const stored = this.state.pendingInvites[inviteId]
+    return { inviteId, delivered: true, legacy: stored.legacy === true }
   }
 
-  /** Pending incoming pair invites (expired ones are dropped). */
+  /** Pending incoming pair invites (expired ones are dropped), with status and code. */
   listPairInvites() {
     const out = []
     for (const [inviteId, invite] of Object.entries(this.state.pendingInvites || {})) {
       if (!invite || invite.direction === 'out') continue
       if (!Number.isFinite(Number(invite.expiresAt)) || Number(invite.expiresAt) <= now()) continue
-      out.push({ inviteId, from: { ...invite.from }, expiresAt: invite.expiresAt })
+      out.push({
+        inviteId,
+        from: { ...invite.from },
+        expiresAt: invite.expiresAt,
+        status: invite.status === 'accepted' ? 'accepted' : 'pending',
+        flow: invite.flow === 'inviter-codes' ? 'inviter-codes' : '',
+        ...(invite.status === 'accepted' && invite.code ? { code: String(invite.code) } : {}),
+      })
+    }
+    return out
+  }
+
+  /** Outgoing pair invites (the inviter side): waiting for accept, or accepted and ready to dial. */
+  listOutgoingPairInvites() {
+    const out = []
+    for (const [inviteId, invite] of Object.entries(this.state.pendingInvites || {})) {
+      if (!invite || invite.direction !== 'out') continue
+      if (!Number.isFinite(Number(invite.expiresAt)) || Number(invite.expiresAt) <= now()) continue
+      const to = invite.to || {}
+      out.push({
+        inviteId,
+        to: {
+          deviceId: to.deviceId || '',
+          name: to.name || to.deviceId || '',
+          host: to.host || '',
+          port: Number(to.port) || 0,
+          lanPort: Number(to.lanPort) || 0,
+          lanAddrs: Array.isArray(to.lanAddrs) ? [...to.lanAddrs] : [],
+        },
+        status: invite.status === 'accepted' ? 'accepted' : 'pending',
+        expiresAt: invite.expiresAt,
+        createdAt: invite.createdAt || 0,
+        legacy: invite.legacy === true,
+        ...(invite.status === 'accepted' && invite.acceptedAt ? { acceptedAt: invite.acceptedAt } : {}),
+      })
     }
     return out
   }
@@ -654,6 +835,8 @@ export class PluribusCore {
       host: meta.host || from.lanAddrs[0] || '',
       port: meta.port || from.lanPort || 0,
       receivedAt: now(),
+      flow: invite.flow === 'inviter-codes' ? 'inviter-codes' : '',
+      status: 'pending',
     }
     this.state.pendingInvites[invite.inviteId] = record
     this.scheduleSave()
@@ -662,42 +845,206 @@ export class PluribusCore {
     return record
   }
 
-  /** Accept or reject a pending pair invite. Acceptance trusts only the 6-digit code. */
-  async respondPairInvite({ inviteId, code, accept } = {}) {
-    const invite = this.livePairInvite(String(inviteId || ''))
-    if (!invite) return { ok: false, error: 'invite not found or expired' }
-    if (invite.direction === 'out') return { ok: false, error: 'cannot respond to an outgoing invite' }
-    const from = invite.from || {}
-    if (!accept) {
+  /** Drop outgoing invites to this device (after it paired over LAN). */
+  removeOutgoingInvitesTo(deviceId) {
+    const id = String(deviceId || '')
+    if (!id || !this.state.pendingInvites) return 0
+    let removed = 0
+    for (const [inviteId, invite] of Object.entries(this.state.pendingInvites)) {
+      if (!invite || invite.direction !== 'out') continue
+      if (invite.to?.deviceId !== id) continue
       delete this.state.pendingInvites[inviteId]
-      this.scheduleSave()
-      this.sendFrame(from.deviceId, {
-        type: FRAME.pairReject, inviteId,
-        from: { deviceId: this.deviceId, name: this.deviceName },
-      })
-      this.emit({ type: 'pair-invites', invites: this.listPairInvites() })
-      return { ok: true }
+      removed += 1
     }
-    if (!this.lan?.started) return { ok: false, error: 'LAN listener is not running' }
-    const host = invite.host || from.lanAddrs?.[0] || ''
-    const port = Number(from.lanPort) || Number(invite.port) || 0
-    if (!host || !port) return { ok: false, error: 'invite has no reachable LAN address' }
-    if (!code) return { ok: false, error: 'pairing code required' }
-    // Wrong code / unreachable host → false; the invite stays so the user can retry.
-    const ok = await this.lan.connect(host, port, null, String(code))
-    if (!ok) return { ok: false, error: 'pairing failed: wrong code or unreachable host' }
-    delete this.state.pendingInvites[inviteId]
+    if (!removed) return 0
     this.scheduleSave()
-    this.sendFrame(from.deviceId, {
-      type: FRAME.pairAccept, inviteId,
-      from: { deviceId: this.deviceId, name: this.deviceName },
-    })
-    // The dialer already stored the peer card via acceptLanWelcome; make sure
-    // both sides share the default room and pull recent history right away.
-    this.joinDefaultRoomFor(from.deviceId)
-    this.syncRoomHistoryAfterConnect()
     this.emit({ type: 'pair-invites', invites: this.listPairInvites() })
+    this.emit({ type: 'pair-outgoing', outgoingInvites: this.listOutgoingPairInvites() })
+    return removed
+  }
+
+  /**
+   * Answer an incoming pair invite (the INVITED side). The responder never dials.
+   * accept:true  → generate a code (force a fresh one), send pair.accept via UDP
+   *                unicast to the invite's source endpoint, keep the invite listed
+   *                as accepted with that code until the inviter dials us.
+   * accept:false → send pair.reject via UDP unicast and remove the invite.
+   * Any `code` argument is ignored: this side SHOWS a code, it never types one.
+   */
+  async respondPairInvite({ inviteId, accept } = {}) {
+    const id = String(inviteId || '')
+    const invite = this.livePairInvite(id)
+    if (!invite) return { ok: false, reason: 'invite-missing', error: 'invite not found or expired' }
+    if (invite.direction === 'out') return { ok: false, reason: 'outgoing', error: 'cannot respond to an outgoing invite' }
+    const from = invite.from || {}
+    const target = { host: invite.host || from.lanAddrs?.[0] || '', port: invite.port || from.lanPort }
+    const replyExpiresAt = Number(invite.expiresAt) || (now() + PAIR_ACCEPT_TTL_MS)
+    const sendReply = (payload) => {
+      if (!this.discovery || typeof this.discovery.respond !== 'function') return false
+      try { return Boolean(this.discovery.respond(target, payload)) } catch { return false }
+    }
+    if (!accept) {
+      const payload = {
+        type: PAIR_REJECT_TYPE, inviteId: id,
+        from: { deviceId: this.deviceId, name: this.deviceName },
+        expiresAt: replyExpiresAt,
+      }
+      const delivered = sendReply(payload)
+      if (invite.code && this.state.lanPairCode === invite.code) {
+        this.state.lanPairCode = ''
+        this.state.lanPairCodeExpiresAt = 0
+      }
+      delete this.state.pendingInvites[id]
+      this.scheduleSave()
+      this.emit({ type: 'pair-invites', invites: this.listPairInvites() })
+      this.emitStatus()
+      return { ok: true, delivered }
+    }
+    // Idempotent: a second accept for the same still-valid code keeps it (no rotate/resend).
+    if (invite.status === 'accepted' && invite.code && this.state.lanPairCode === invite.code
+      && !(this.state.lanPairCodeExpiresAt && now() > this.state.lanPairCodeExpiresAt)) {
+      return {
+        ok: true,
+        code: invite.code,
+        uri: this.pairInfo().uri,
+        endpoints: this.pairInfo().endpoints,
+        expiresAt: Number(this.state.lanPairCodeExpiresAt) || 0,
+        alreadyAccepted: true,
+      }
+    }
+    const code = this.newLanPairCode({ force: true })
+    const payload = {
+      type: PAIR_ACCEPT_TYPE,
+      inviteId: id,
+      from: {
+        deviceId: this.deviceId,
+        name: this.deviceName,
+        platform: process.platform,
+        lanPort: Number(this.lanPort) || 0,
+        lanAddrs: (this.lanAddrs || []).map(a => a.address),
+      },
+      expiresAt: replyExpiresAt,
+    }
+    if (!sendReply(payload)) {
+      // Not delivered: leave the invite pending so the user can retry. The code
+      // generated above is not reused by rotation while the invite is pending.
+      return { ok: false, reason: 'undelivered', error: 'pair accept not delivered' }
+    }
+    invite.status = 'accepted'
+    invite.acceptedAt = now()
+    invite.code = code
+    this.scheduleSave()
+    this.emit({ type: 'pair-invites', invites: this.listPairInvites() })
+    this.emitStatus()
+    const info = this.pairInfo()
+    return {
+      ok: true,
+      code,
+      uri: info.uri,
+      endpoints: info.endpoints,
+      expiresAt: info.expiresAt,
+    }
+  }
+
+  /** Hook from DiscoveryService when a valid UDP pair.accept arrives (we are the inviter). */
+  onPairAccept(invite, meta = {}) {
+    const inviteId = String(invite?.inviteId || '')
+    if (!inviteId) return
+    const record = this.livePairInvite(inviteId)
+    if (!record || record.direction !== 'out') return
+    const from = invite.from || {}
+    if (from.deviceId && record.to?.deviceId && from.deviceId !== record.to.deviceId) {
+      this.log.warn?.(`[pluribus] ignoring pair.accept for ${inviteId}: device ${from.deviceId} does not match invite target ${record.to.deviceId}`)
+      return
+    }
+    const to = record.to || {}
+    const lanAddrs = Array.isArray(from.lanAddrs) ? from.lanAddrs.slice(0, 16) : (to.lanAddrs || [])
+    record.status = 'accepted'
+    record.acceptedAt = now()
+    record.to = {
+      ...to,
+      deviceId: from.deviceId || to.deviceId,
+      name: from.name || to.name,
+      host: meta.host || lanAddrs[0] || to.host || '',
+      port: Number(from.lanPort) || Number(to.port) || 0,
+      lanPort: Number(from.lanPort) || 0,
+      lanAddrs,
+    }
+    this.scheduleSave()
+    this.emit({ type: 'pair-invites', invites: this.listPairInvites() })
+    this.emit({ type: 'pair-outgoing', outgoingInvites: this.listOutgoingPairInvites() })
+    this.emit({ type: 'pair-accepted', inviteId })
+    this.emitStatus()
+  }
+
+  /** Hook from DiscoveryService when a valid UDP pair.reject arrives (we invited them). */
+  onPairReject(invite, _meta = {}) {
+    const inviteId = String(invite?.inviteId || '')
+    if (!inviteId) return
+    const record = this.state.pendingInvites?.[inviteId]
+    if (!record || record.direction !== 'out') return
+    delete this.state.pendingInvites[inviteId]
+    this.state.lastPairRejection = {
+      inviteId,
+      deviceId: invite.from?.deviceId || record.to?.deviceId || '',
+      name: invite.from?.name || record.to?.name || '',
+      at: now(),
+    }
+    this.scheduleSave()
+    this.emit({ type: 'pair-invites', invites: this.listPairInvites() })
+    this.emit({ type: 'pair-outgoing', outgoingInvites: this.listOutgoingPairInvites() })
+    this.emit({ type: 'pair-rejected', inviteId })
+    this.emitStatus()
+  }
+
+  /** Cancel an outgoing invite (the inviter gave up before pairing). */
+  cancelOutgoingInvite({ inviteId } = {}) {
+    const id = String(inviteId || '')
+    const record = this.state.pendingInvites?.[id]
+    if (record && record.direction === 'out') {
+      delete this.state.pendingInvites[id]
+      this.scheduleSave()
+      this.emit({ type: 'pair-invites', invites: this.listPairInvites() })
+      this.emit({ type: 'pair-outgoing', outgoingInvites: this.listOutgoingPairInvites() })
+      this.emitStatus()
+    }
     return { ok: true }
+  }
+
+  /**
+   * The INVITER types the code shown on the accepted device and dials it.
+   * Keeps the outgoing invite on failure so the user can retry or cancel.
+   */
+  async pairWithInvite({ inviteId, code } = {}) {
+    const id = String(inviteId || '')
+    const invite = this.livePairInvite(id)
+    if (!invite || invite.direction !== 'out') return { ok: false, reason: 'invite-missing', error: 'invite not found or expired' }
+    if (invite.status !== 'accepted') return { ok: false, reason: 'not-accepted', error: 'waiting for the other device to accept' }
+    const typed = String(code ?? '').trim()
+    if (!typed) return { ok: false, reason: 'code-required', error: 'pairing code required' }
+    const to = invite.to || {}
+    const host = String(to.host || '').trim()
+    const port = Number(to.port || to.lanPort) || 0
+    if (!host || !port) return { ok: false, reason: 'no-endpoint', error: 'invite has no reachable LAN address' }
+    if (!this.lan?.started) return { ok: false, reason: 'lan-off', error: 'LAN listener is not running' }
+    const ok = await this.lan.connect(host, port, null, typed)
+    if (!ok) {
+      const reason = this.lan.connectFailure?.(host, port, typed) || 'unreachable'
+      const message = pairFailureMessage(reason)
+      this.lastPairFailure = { reason, message, at: now(), deviceId: to.deviceId }
+      return { ok: false, reason, error: message }
+    }
+    this.lastPairFailure = null
+    this.lastPairRejection = null
+    this.state.lastPairRejection = null
+    delete this.state.pendingInvites[id]
+    this.joinDefaultRoomFor(to.deviceId)
+    this.syncRoomHistoryAfterConnect()
+    this.scheduleSave()
+    this.emit({ type: 'pair-invites', invites: this.listPairInvites() })
+    this.emit({ type: 'pair-outgoing', outgoingInvites: this.listOutgoingPairInvites() })
+    this.emitStatus()
+    return { ok: true, deviceId: to.deviceId }
   }
 
   stop() {
@@ -3058,6 +3405,7 @@ export class PluribusCore {
           inviteId: frame.inviteId,
           from: frame.from || {},
           expiresAt: Number(frame.expiresAt),
+          flow: frame.flow === 'inviter-codes' ? 'inviter-codes' : '',
         }
         const peer = this.state.peers[from]
         const endpoint = peer?.lanEndpoints?.[0] || {}
@@ -3065,22 +3413,43 @@ export class PluribusCore {
         break
       }
       case FRAME.pairAccept: {
+        // Legacy LAN-frame accept: only meaningful for an outgoing invite; an
+        // incoming invite must never be treated as accepted from the wire.
         const invite = this.state.pendingInvites?.[frame.inviteId]
-        if (invite) {
-          invite.acceptedAt = now()
-          delete this.state.pendingInvites[frame.inviteId]
-          this.scheduleSave()
-          this.emit({ type: 'pair-invites', invites: this.listPairInvites() })
+        if (invite && invite.direction === 'out') {
+          const peer = this.state.peers[from]
+          const endpoint = peer?.lanEndpoints?.[0] || {}
+          this.onPairAccept({
+            type: PAIR_ACCEPT_TYPE,
+            inviteId: frame.inviteId,
+            from: {
+              deviceId: frame.from?.deviceId || from,
+              name: frame.from?.name || invite.to?.name || from,
+              platform: frame.from?.platform || '',
+              lanPort: frame.from?.lanPort || invite.to?.lanPort || 0,
+              lanAddrs: frame.from?.lanAddrs || invite.to?.lanAddrs || [],
+            },
+            expiresAt: Number(frame.expiresAt) || invite.expiresAt,
+          }, { host: endpoint.host || '', port: endpoint.port || 0 })
         }
         break
       }
       case FRAME.pairReject:
       case FRAME.pairRevoke: {
         const invite = this.state.pendingInvites?.[frame.inviteId]
-        if (invite) {
+        if (invite && invite.direction === 'out') {
+          this.onPairReject({
+            type: PAIR_REJECT_TYPE,
+            inviteId: frame.inviteId,
+            from: { deviceId: frame.from?.deviceId || from, name: frame.from?.name || invite.to?.name || '' },
+            expiresAt: invite.expiresAt,
+          })
+        } else if (invite && invite.direction === 'in') {
+          // Legacy inviter withdrew its invite: drop it (it is dead anyway).
           delete this.state.pendingInvites[frame.inviteId]
           this.scheduleSave()
           this.emit({ type: 'pair-invites', invites: this.listPairInvites() })
+          this.emitStatus()
         }
         break
       }
@@ -3132,13 +3501,16 @@ export class PluribusCore {
       lanAddrs: this.lanAddrs.map(a => a.address),
       lanReady: Boolean(this.lan?.started),
       lanError: this.lanError || null,
-      lanPairOpen: Boolean(this.state.lanPairCode) && !(this.state.lanPairCodeExpiresAt && now() > this.state.lanPairCodeExpiresAt),
+      lanPairOpen: this.lanPairState() === 'open',
+      lanPairState: this.lanPairState(),
       lanPairExpiresIn: this.state.lanPairCode && this.state.lanPairCodeExpiresAt ? Math.max(0, Math.round((this.state.lanPairCodeExpiresAt - now()) / 1000)) : 0,
       peers: this.peers().length,
       rooms: this.rooms().length,
       discovered: this.listDiscovered().length,
       discoveryReady: Boolean(this.discovery?.started),
       pendingInvites: this.listPairInvites().length,
+      outgoingInvites: this.listOutgoingPairInvites().length,
+      pairFailure: this.lastPairFailure,
       settings: this.state.settings,
     }
   }

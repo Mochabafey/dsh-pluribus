@@ -19,7 +19,7 @@
     {
       "type": "callout",
       "tone": "info",
-      "text": "配对：对方在「同乐者 → 配对」扫本机二维码，或输入本机地址和配对码；也可在局域网发现列表里邀请。 扫码需要 bridge 摄像头能力，当前构建未提供，所以这里只显示地址 + 配对码文本。 Pairing: on the other device scan this device's QR code in Pluribus → Pairing, or type this address and code; you can also invite from the nearby list. Scanning needs a bridge camera capability, which current builds do not offer, so here it degrades to address + code text."
+      "text": "配对只有一端出码、一端输码：被邀请方只点「同意」并显示 6 位配对码，邀请方输入这一次码；也可扫二维码 / 粘贴配对 URL，或手动输入地址 + 端口 + 配对码。邀请与配对码有效期 10 分钟。 Pairing always has ONE side showing a code and the OTHER side typing it: the invited device just taps Accept and shows its 6-digit code; the inviter types that code. You can also scan the QR code / paste the pairing URL, or type address + port + code by hand. Invites and codes are valid for 10 minutes."
     },
     {
       "type": "text",

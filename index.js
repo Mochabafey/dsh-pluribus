@@ -83,7 +83,9 @@ async function handleRpc(core, method, payload) {
       return { ok: true }
     case 'lan.pairCode':
       // Fresh code → hand back everything the UI needs to show it (text + QR URI).
-      core.newLanPairCode()
+      // `force:true` = manual refresh; without it an in-progress incoming invite
+      // keeps the code it already showed (spec 11.1).
+      core.newLanPairCode({ force: Boolean(payload.force) })
       return core.pairInfo()
     case 'lan.pair':
       return core.pairViaLan(payload)
@@ -128,6 +130,9 @@ async function handleRpc(core, method, payload) {
         groups: core.listGroups(),
         discovered: core.listDiscovered(),
         pendingInvites: core.listPairInvites(),
+        outgoingInvites: core.listOutgoingPairInvites(),
+        pairFailure: core.lastPairFailure,
+        lastPairRejection: core.state.lastPairRejection || null,
         blocked: core.state.blocked,
       }
     }
@@ -138,8 +143,14 @@ async function handleRpc(core, method, payload) {
       return core.invitePair({ deviceId: payload.deviceId })
     case 'pair.invites':
       return core.listPairInvites()
+    case 'pair.outgoing':
+      return core.listOutgoingPairInvites()
     case 'pair.respond':
-      return await core.respondPairInvite({ inviteId: payload.inviteId, code: payload.code, accept: payload.accept })
+      return await core.respondPairInvite({ inviteId: payload.inviteId, accept: payload.accept })
+    case 'pair.dial':
+      return await core.pairWithInvite({ inviteId: payload.inviteId, code: payload.code })
+    case 'pair.cancel':
+      return core.cancelOutgoingInvite({ inviteId: payload.inviteId })
     case 'groups.list':
       return core.listGroups()
     case 'group.create':
@@ -585,14 +596,15 @@ function handlePluribusCommand(core, invocation) {
         return { kind: 'success', text: `已发送到房间「${room.title}」（#${msg.seq}）` }
       }
       case 'pair': {
-        const code = core.newLanPairCode()
-        const status = core.status()
-        const addrs = (status.lanAddrs || []).length ? status.lanAddrs : []
-        const port = status.lanPort || ''
-        const lines = ['同乐者配对信息（10 分钟内有效，对端在「配对」里输入地址 + 本机配对码）：']
-        if (addrs.length) for (const addr of addrs) lines.push(`  地址：${addr}:${port}`)
+        // Manual command → force a fresh code (it is an explicit user action).
+        const code = core.newLanPairCode({ force: true })
+        const info = core.pairInfo()
+        const addrs = (info.endpoints || []).length ? info.endpoints : []
+        const lines = ['同乐者配对信息（10 分钟内有效；对方打开配对链接，或在「配对」里输入地址 + 本机配对码）：']
+        if (addrs.length) for (const endpoint of addrs) lines.push(`  地址：${endpoint}`)
         else lines.push('  地址：未检测到 LAN 地址（请检查网络或使用中继）')
         lines.push(`  配对码：${code}`)
+        if (info.uri) lines.push(`  配对链接：${info.uri}`)
         return { kind: 'success', text: lines.join('\n') }
       }
       case 'status': {
@@ -610,7 +622,7 @@ function handlePluribusCommand(core, invocation) {
           `  房间：${status.rooms} 个${rooms.length ? `（${rooms.slice(0, 8).map(r => r.title).join('、')}${rooms.length > 8 ? '…' : ''}）` : ''}`,
           `  当前会话绑定：${boundRoom ? `「${boundRoom.title}」（${boundRoom.id}）` : '未绑定'}`,
           `  分组：${groups.length} 个${groups.length ? `（${groups.slice(0, 8).map(g => g.name).join('、')}）` : ''}`,
-          `  已发现设备：${status.discovered} 个，待处理配对邀请：${status.pendingInvites} 个`,
+          `  已发现设备：${status.discovered} 个，待处理配对邀请：${status.pendingInvites} 个，已发出邀请：${status.outgoingInvites || 0} 个`,
         ]
         return { kind: 'success', text: lines.join('\n') }
       }

@@ -16,7 +16,7 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { PluribusCore } from '../src/host/core.js'
 import { apply } from '../index.js'
-import { MSG, FRAME, RELAY } from '../src/shared/protocol.js'
+import { MSG, FRAME, RELAY, PAIR_INVITE_TTL_MS } from '../src/shared/protocol.js'
 
 const SELF_NAME = 'Local-Test'
 
@@ -1133,32 +1133,74 @@ test('0.6 discovery 未启用 / LAN 未启动时 core.discovery 为 null；listD
   assert.equal(c2.discovery, null)
 })
 
-test('0.6 invitePair：生成 inviteId、记录 outgoing、返回 {inviteId}；未知设备抛错', async (t) => {
-  const { core } = await startCore(t)
+test('0.6 invitePair：生成 inviteId、记录 outgoing（带 to 端点 + legacy 标记）、返回 {inviteId, delivered:true, legacy}；未知设备/未送达抛错', async (t) => {
+  const { core, events } = await startCore(t)
   const sent = []
+  let deliver = true
   core.discovery = {
     started: true,
-    list: () => [{ deviceId: 'd-b', name: 'B', host: '127.0.0.1', port: 9999 }],
+    list: () => [{ deviceId: 'd-b', name: 'B', host: '127.0.0.1', port: 9999, lanPort: 8788, lanAddrs: ['127.0.0.1'], pairFlow: 'inviter-codes' }],
     invite: (id, payload) => {
-      if (id !== 'd-b') return null
+      if (!deliver) return null
       sent.push({ id, payload })
-      return { type: 'pair.invite', inviteId: payload.inviteId, from: payload.from, expiresAt: payload.expiresAt }
+      return { type: 'pair.invite', inviteId: payload.inviteId, from: payload.from, expiresAt: payload.expiresAt, ...(payload.flow ? { flow: payload.flow } : {}) }
     },
   }
+  const before = Date.now()
   const res = core.invitePair({ deviceId: 'd-b' })
   assert.match(res.inviteId, /\S/)
+  assert.equal(res.delivered, true)
+  assert.equal(res.legacy, false)
   assert.equal(sent.length, 1)
   assert.equal(sent[0].id, 'd-b')
   assert.equal(sent[0].payload.inviteId, res.inviteId)
   assert.equal(sent[0].payload.from.deviceId, core.deviceId)
-  assert.equal(sent[0].payload.expiresAt > Date.now(), true)
+  assert.equal(sent[0].payload.flow, 'inviter-codes')
+  // Invite TTL is now 10 minutes.
+  assert.equal(sent[0].payload.expiresAt - before >= PAIR_INVITE_TTL_MS, true)
+  assert.equal(sent[0].payload.expiresAt - before < PAIR_INVITE_TTL_MS + 2000, true)
   const rec = core.state.pendingInvites[res.inviteId]
   assert.equal(rec.direction, 'out')
+  assert.equal(rec.status, 'pending')
+  assert.equal(rec.legacy, false)
   assert.equal(rec.to.deviceId, 'd-b')
+  assert.equal(rec.to.name, 'B')
+  assert.equal(rec.to.host, '127.0.0.1')
+  assert.equal(rec.to.port, 9999)
+  assert.equal(rec.to.lanPort, 8788)
+  assert.deepEqual(rec.to.lanAddrs, ['127.0.0.1'])
+  assert.equal(rec.expiresAt, sent[0].payload.expiresAt)
   assert.equal(core.listPairInvites().some(i => i.inviteId === res.inviteId), false, 'outgoing invites are not listed as incoming')
+  const outgoing = core.listOutgoingPairInvites()
+  assert.equal(outgoing.length, 1)
+  assert.equal(outgoing[0].inviteId, res.inviteId)
+  assert.equal(outgoing[0].status, 'pending')
+  assert.equal(outgoing[0].legacy, false)
+  assert.equal(events.some(e => e.type === 'pair-outgoing' && e.outgoingInvites.length === 1), true, 'pair-outgoing emitted')
   assert.throws(() => core.invitePair({ deviceId: 'unknown' }), /not discovered/)
+  // The device is listed but the datagram cannot be sent → no outgoing record is stored.
+  deliver = false
+  assert.throws(() => core.invitePair({ deviceId: 'd-b' }), /not delivered/)
+  assert.equal(core.listOutgoingPairInvites().length, 1, 'undelivered invite is not stored')
   core.discovery = null
   assert.throws(() => core.invitePair({ deviceId: 'd-b' }), /discovery is not running/)
+})
+
+test('0.6 invitePair：旧版对端（pairFlow 为空）→ legacy:true 且 outgoing 记录带 legacy 标记', async (t) => {
+  const { core } = await startCore(t)
+  core.discovery = {
+    started: true,
+    list: () => [{ deviceId: 'old-b', name: 'Old B', host: '127.0.0.1', port: 9999, lanPort: 8788, lanAddrs: ['127.0.0.1'], pairFlow: '' }],
+    invite: (id, payload) => ({ type: 'pair.invite', inviteId: payload.inviteId, from: payload.from, expiresAt: payload.expiresAt, ...(payload.flow ? { flow: payload.flow } : {}) }),
+  }
+  const res = core.invitePair({ deviceId: 'old-b' })
+  assert.equal(res.delivered, true)
+  assert.equal(res.legacy, true)
+  const rec = core.state.pendingInvites[res.inviteId]
+  assert.equal(rec.legacy, true)
+  const list = core.listOutgoingPairInvites()
+  assert.equal(list.length, 1)
+  assert.equal(list[0].legacy, true)
 })
 
 test('0.6 onPairInvite：存 pendingInvites（带 host/port）并 emit；过期/自己/重复的去重', async (t) => {
@@ -1166,6 +1208,7 @@ test('0.6 onPairInvite：存 pendingInvites（带 host/port）并 emit；过期/
   const invite = {
     type: 'pair.invite', inviteId: 'inv-1', expiresAt: Date.now() + 60_000,
     from: { deviceId: 'd-a', name: 'A', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.1.5'] },
+    flow: 'inviter-codes',
   }
   core.onPairInvite(invite, { host: '192.168.1.9', port: 8789 })
   const list = core.listPairInvites()
@@ -1174,6 +1217,9 @@ test('0.6 onPairInvite：存 pendingInvites（带 host/port）并 emit；过期/
   assert.equal(list[0].from.deviceId, 'd-a')
   assert.equal(list[0].from.name, 'A')
   assert.equal(list[0].expiresAt, invite.expiresAt)
+  assert.equal(list[0].status, 'pending')
+  assert.equal(list[0].flow, 'inviter-codes')
+  assert.equal('code' in list[0], false, 'pending invite has no code yet')
   assert.equal(events.filter(e => e.type === 'pair-invite').length, 1)
   assert.equal(events.filter(e => e.type === 'pair-invites').length >= 1, true)
   assert.equal(core.state.pendingInvites['inv-1'].host, '192.168.1.9')
@@ -1190,16 +1236,28 @@ test('0.6 onPairInvite：存 pendingInvites（带 host/port）并 emit；过期/
   // pair.invite via LAN frame (onPeerFrame) is also stored
   await core.onPeerFrame('d-a', { type: FRAME.pairInvite, inviteId: 'inv-frame', from: { deviceId: 'd-a', name: 'A', lanPort: 8788, lanAddrs: ['192.168.1.5'] }, expiresAt: Date.now() + 60_000 })
   assert.equal(core.listPairInvites().some(i => i.inviteId === 'inv-frame'), true)
+  // flow passthrough on the legacy frame path.
+  await core.onPeerFrame('d-a', { type: FRAME.pairInvite, inviteId: 'inv-frame-flow', flow: 'inviter-codes', from: { deviceId: 'd-a', name: 'A', lanPort: 8788, lanAddrs: ['192.168.1.5'] }, expiresAt: Date.now() + 60_000 })
+  assert.equal(core.state.pendingInvites['inv-frame-flow'].flow, 'inviter-codes')
+  assert.equal(core.listPairInvites().find(i => i.inviteId === 'inv-frame').flow, '')
   // pair.reject / pair.revoke / pair.accept clear the matching invite
   await core.onPeerFrame('d-a', { type: FRAME.pairReject, inviteId: 'inv-frame' })
   assert.equal(core.listPairInvites().some(i => i.inviteId === 'inv-frame'), false)
+  // pair.accept via frame must NOT accept an INCOMING invite (no crash, invite untouched).
+  await core.onPeerFrame('d-a', { type: FRAME.pairAccept, inviteId: 'inv-frame-flow' })
+  assert.equal(core.listPairInvites().some(i => i.inviteId === 'inv-frame-flow'), true, 'incoming invite is not accepted by a peer frame')
   core.onPairInvite({ ...invite, inviteId: 'inv-2' })
   await core.onPeerFrame('d-a', { type: FRAME.pairRevoke, inviteId: 'inv-2' })
   assert.equal(core.listPairInvites().some(i => i.inviteId === 'inv-2'), false)
 })
 
-test('0.6 respondPairInvite(accept=false)：删 pending、发 pair.reject、返回 ok', async (t) => {
+test('0.6 respondPairInvite(accept=false)：删 pending、经 discovery.respond 单播 UDP 发 pair.reject、返回 {ok:true,delivered}', async (t) => {
   const { core } = await startCore(t)
+  const replies = []
+  core.discovery = {
+    started: true,
+    respond(target, payload) { replies.push({ target, payload }); return true },
+  }
   core.ensurePeerCard('d-a', { name: 'A' })
   core.onPairInvite({
     type: 'pair.invite', inviteId: 'inv-rej', expiresAt: Date.now() + 60_000,
@@ -1207,76 +1265,116 @@ test('0.6 respondPairInvite(accept=false)：删 pending、发 pair.reject、返�
   }, { host: '192.168.1.9', port: 8789 })
   core.state.outbox.length = 0
   const res = await core.respondPairInvite({ inviteId: 'inv-rej', accept: false })
-  assert.deepEqual(res, { ok: true })
+  assert.deepEqual(res, { ok: true, delivered: true })
   assert.equal(core.state.pendingInvites['inv-rej'], undefined)
-  const rej = core.state.outbox.find(i => i.frame?.type === FRAME.pairReject)
-  assert.ok(rej)
-  assert.equal(rej.to, 'd-a')
-  assert.equal(rej.frame.inviteId, 'inv-rej')
-  assert.equal(rej.frame.from.deviceId, core.deviceId)
+  assert.equal(replies.length, 1)
+  assert.deepEqual(replies[0].target, { host: '192.168.1.9', port: 8789 })
+  assert.equal(replies[0].payload.type, 'pair.reject')
+  assert.equal(replies[0].payload.inviteId, 'inv-rej')
+  assert.deepEqual(replies[0].payload.from, { deviceId: core.deviceId, name: core.deviceName })
+  assert.equal(core.state.outbox.some(i => i.frame?.type === FRAME.pairReject), false, 'no relay/outbox pair.reject frame')
+  // Not delivered is still reported as {ok:true, delivered:false} and the invite is dropped.
+  core.onPairInvite({
+    type: 'pair.invite', inviteId: 'inv-rej2', expiresAt: Date.now() + 60_000,
+    from: { deviceId: 'd-a', name: 'A', lanPort: 8788, lanAddrs: ['192.168.1.5'] },
+  }, { host: '192.168.1.9', port: 8789 })
+  core.discovery.respond = () => false
+  const res2 = await core.respondPairInvite({ inviteId: 'inv-rej2', accept: false })
+  assert.deepEqual(res2, { ok: true, delivered: false })
+  assert.equal(core.state.pendingInvites['inv-rej2'], undefined)
+  // No discovery at all → delivered:false (no throw).
+  core.onPairInvite({
+    type: 'pair.invite', inviteId: 'inv-rej3', expiresAt: Date.now() + 60_000,
+    from: { deviceId: 'd-a', name: 'A', lanPort: 8788, lanAddrs: ['192.168.1.5'] },
+  }, { host: '192.168.1.9', port: 8789 })
+  core.discovery = null
+  const res3 = await core.respondPairInvite({ inviteId: 'inv-rej3', accept: false })
+  assert.deepEqual(res3, { ok: true, delivered: false })
   // unknown invite
   const missing = await core.respondPairInvite({ inviteId: 'nope', accept: true })
   assert.equal(missing.ok, false)
+  assert.equal(missing.reason, 'invite-missing')
 })
 
-test('0.6 respondPairInvite(accept=true)：码错保留 pending 可重试；成功后发 pair.accept、落盘 peer、加入默认房间并同步历史', async (t) => {
-  const { core } = await startCore(t)
+test('0.6 respondPairInvite(accept=true)：被邀请方生成并展示码、经 discovery.respond 发 pair.accept，不拨号、不落 peer、不加入房间；失败保留 pending', async (t) => {
+  const { core, events } = await startCore(t)
+  const replies = []
+  let sendOk = true
+  core.discovery = {
+    started: true,
+    respond(target, payload) { replies.push({ target, payload }); return sendOk },
+  }
+  let dialed = 0
+  core.lan = { started: true, isConnected: () => false, conns: new Map(), disconnect() {}, connect: async () => { dialed += 1; return true } }
+  core.lanPort = 8788
+  core.lanAddrs = [{ address: '192.168.1.5' }]
   core.onPairInvite({
     type: 'pair.invite', inviteId: 'inv-acc', expiresAt: Date.now() + 60_000,
     from: { deviceId: 'd-a', name: 'A', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.1.5'] },
   }, { host: '192.168.1.9', port: 8789 })
-  let attempts = 0
-  const lanSent = []
-  let connected = false
-  core.lan = {
-    started: true,
-    isConnected: id => connected && id === 'd-a',
-    connect: async (host, port, expect, code) => {
-      attempts += 1
-      assert.equal(host, '192.168.1.9')
-      assert.equal(port, 8788)
-      assert.equal(expect, null)
-      if (code !== '123456') return false
-      // simulate lan.welcome → acceptLanWelcome (dialer side) + a live LAN socket
-      core.acceptLanWelcome('d-a', { name: 'A', publicKey: 'pk-a' })
-      connected = true
-      // real lan.js: adopt conn → notify core (flush outbox + history sync)
-      core.onLanState('d-a', true)
-      return true
-    },
-    send: (id, frame) => { lanSent.push({ id, frame }); return true },
-  }
-  const wrong = await core.respondPairInvite({ inviteId: 'inv-acc', code: '000000', accept: true })
-  assert.equal(wrong.ok, false)
-  assert.match(wrong.error, /wrong code|failed/)
-  assert.ok(core.state.pendingInvites['inv-acc'], 'pending kept after wrong code for retry')
-  assert.equal(core.state.outbox.some(i => i.frame?.type === FRAME.pairAccept), false)
-  assert.equal(lanSent.some(i => i.frame?.type === FRAME.pairAccept), false)
-
   core.state.outbox.length = 0
-  lanSent.length = 0
-  const ok = await core.respondPairInvite({ inviteId: 'inv-acc', code: '123456', accept: true })
-  assert.deepEqual(ok, { ok: true })
+  // Failed delivery: the invite stays pending and NO peer/room is created.
+  sendOk = false
+  const undelivered = await core.respondPairInvite({ inviteId: 'inv-acc', accept: true })
+  assert.equal(undelivered.ok, false)
+  assert.equal(undelivered.reason, 'undelivered')
+  assert.match(undelivered.error, /not delivered/)
+  assert.equal(core.state.pendingInvites['inv-acc'].status, 'pending', 'pending kept for retry after an undelivered accept')
+  assert.equal(core.state.peers['d-a'], undefined)
+  assert.equal(core.room('room-default'), undefined)
+
+  // Retry succeeds: a fresh code is generated, pair.accept is sent via discovery.respond.
+  sendOk = true
+  const ok = await core.respondPairInvite({ inviteId: 'inv-acc', accept: true })
+  assert.equal(ok.ok, true)
+  assert.match(ok.code, /^\d{6}$/)
+  assert.equal(ok.code, core.state.lanPairCode)
+  assert.equal(ok.expiresAt, core.state.lanPairCodeExpiresAt)
+  assert.match(ok.uri, /^http:\/\/192\.168\.1\.5:8788\/pair\?/)
+  assert.deepEqual(ok.endpoints, ['192.168.1.5:8788'])
+  assert.equal(dialed, 0, 'accepting an invite must never dial')
+  assert.equal(replies.length, 2)
+  const acc = replies.at(-1)
+  assert.deepEqual(acc.target, { host: '192.168.1.9', port: 8789 })
+  assert.equal(acc.payload.type, 'pair.accept')
+  assert.equal(acc.payload.inviteId, 'inv-acc')
+  assert.equal(acc.payload.from.deviceId, core.deviceId)
+  assert.equal(acc.payload.from.lanPort, 8788)
+  assert.deepEqual(acc.payload.from.lanAddrs, ['192.168.1.5'])
+  assert.equal(acc.payload.from.platform, process.platform)
+  // Invite stays listed as accepted with the code (removed only when the inviter's dial lands).
+  assert.equal(core.state.pendingInvites['inv-acc'].status, 'accepted')
+  assert.equal(core.state.pendingInvites['inv-acc'].code, ok.code)
+  const listed = core.listPairInvites()
+  assert.equal(listed.length, 1)
+  assert.equal(listed[0].status, 'accepted')
+  assert.equal(listed[0].code, ok.code)
+  assert.equal(events.some(e => e.type === 'pair-invites' && e.invites.some(i => i.status === 'accepted' && i.code === ok.code)), true)
+  // No peer card / default room / relay-or-LAN frame is created by accepting.
+  assert.equal(core.state.peers['d-a'], undefined)
+  assert.equal(core.room('room-default'), undefined)
+  assert.equal(core.state.outbox.some(i => i.frame?.type === FRAME.pairAccept), false)
+
+  // Idempotent: a second accept:true keeps the same code and sends nothing.
+  const again = await core.respondPairInvite({ inviteId: 'inv-acc', accept: true })
+  assert.equal(again.ok, true)
+  assert.equal(again.code, ok.code)
+  assert.equal(again.alreadyAccepted, true)
+  assert.equal(replies.length, 2, 'no second datagram for an already accepted invite')
+
+  // Rejecting the invite clears the code that belongs to it.
+  const rej = await core.respondPairInvite({ inviteId: 'inv-acc', accept: false })
+  assert.deepEqual(rej, { ok: true, delivered: true })
   assert.equal(core.state.pendingInvites['inv-acc'], undefined)
-  assert.equal(attempts, 2)
-  const acc = [...core.state.outbox.map(i => ({ to: i.to, frame: i.frame })), ...lanSent.map(i => ({ to: i.id, frame: i.frame }))]
-    .find(i => i.frame?.type === FRAME.pairAccept)
-  assert.ok(acc, 'pair.accept sent')
-  assert.equal(acc.to, 'd-a')
-  assert.equal(acc.frame.inviteId, 'inv-acc')
-  assert.equal(acc.frame.from.deviceId, core.deviceId)
-  // peer stored + default room joined
-  assert.ok(core.state.peers['d-a'])
-  const room = core.room('room-default')
-  assert.ok(room)
-  assert.equal(room.title, '同乐者')
-  assert.equal(room.members.some(m => m.deviceId === 'd-a'), true, 'newly paired peer joined the default room')
-  assert.ok(lanSent.some(i => i.frame?.type === FRAME.roomInvite && i.id === 'd-a'))
-  // history sync request after connect
-  assert.ok(lanSent.some(i => i.frame?.type === FRAME.roomHistoryRequest && i.id === 'd-a'))
+  assert.equal(core.state.lanPairCode, '', 'the invite code is cleared on reject')
+  assert.equal(core.pairInfo().code, '')
+  assert.equal(core.pairInfo().uri, '')
+  const lastReply = replies.at(-1)
+  assert.equal(lastReply.payload.type, 'pair.reject')
+  assert.equal(lastReply.payload.inviteId, 'inv-acc')
 })
 
-test('0.6 真实 DiscoveryService：UDP 信标发现 → 邀请 → pendingInvites → 用码接受 → 双方进默认房间', async (t) => {
+test('0.6 真实 DiscoveryService：UDP 信标发现 → 邀请（B 邀 A）→ A 接受并出码 → B 收到 pair.accept → B 输码拨号 → 双方连接并进默认房间', async (t) => {
   const net = await import('node:net')
   const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) }) })
   const { core: a } = await startCore(t, { config: { lan: true, lanPort: await freePort(), discovery: true, discoveryPort: 0, discoverySendAddresses: ['127.0.0.1'] } })
@@ -1297,20 +1395,46 @@ test('0.6 真实 DiscoveryService：UDP 信标发现 → 邀请 → pendingInvit
   const inv = a.listPairInvites().find(i => i.inviteId === inviteId)
   assert.equal(inv.from.deviceId, b.deviceId)
   assert.equal(inv.from.lanPort, b.lanPort)
+  assert.equal(inv.flow, 'inviter-codes', 'new invites advertise the inviter-codes flow')
+  assert.equal(inv.status, 'pending')
 
-  const code = b.newLanPairCode()
-  const res = await a.respondPairInvite({ inviteId, code, accept: true })
-  assert.deepEqual(res, { ok: true })
+  // A (invited) accepts: it generates and shows the code; B (inviter) gets pair.accept and types it.
+  const res = await a.respondPairInvite({ inviteId, accept: true })
+  assert.equal(res.ok, true)
+  assert.match(res.code, /^\d{6}$/)
+  assert.equal(a.state.lanPairCode, res.code)
+  assert.equal(a.state.peers[b.deviceId], undefined, 'A has not stored B yet (no dial from A)')
+  await waitFor(() => b.listOutgoingPairInvites().some(i => i.inviteId === inviteId && i.status === 'accepted'), { label: 'b receives pair.accept' })
+  const out = b.listOutgoingPairInvites().find(i => i.inviteId === inviteId)
+  assert.equal(out.to.deviceId, a.deviceId)
+  assert.equal(out.to.name, a.deviceName)
+  assert.equal(out.to.host, '127.0.0.1')
+  assert.equal(out.to.port, a.lanPort)
+  assert.equal(out.to.lanPort, a.lanPort)
+  assert.deepEqual(out.to.lanAddrs, a.lanAddrs.map(x => x.address))
+  assert.equal(out.legacy, false)
+  assert.equal(b.lastPairRejection, null)
+
+  const dialed = await b.pairWithInvite({ inviteId, code: res.code })
+  assert.deepEqual(dialed, { ok: true, deviceId: a.deviceId })
   await waitFor(() => a.lan.isConnected(b.deviceId) && b.lan.isConnected(a.deviceId), { label: 'LAN connected both ways' })
   await waitFor(() => (a.room('room-default')?.members || []).some(m => m.deviceId === b.deviceId)
     && (b.room('room-default')?.members || []).some(m => m.deviceId === a.deviceId), { label: 'both in default room' })
   assert.equal(a.room('room-default').title, '同乐者')
   assert.equal(b.room('room-default').title, '同乐者')
-  // pair.accept landed on b
-  await waitFor(() => b.listPairInvites().every(i => i.inviteId !== inviteId), { label: 'b cleared invite' })
+  // the successful dial removed the outgoing invite on B; A's accepted invite is gone too (acceptLanHello).
+  await waitFor(() => a.listPairInvites().every(i => i.inviteId !== inviteId), { label: 'a cleared the accepted invite after the dial' })
+  assert.equal(b.listOutgoingPairInvites().some(i => i.inviteId === inviteId), false)
+  assert.equal(b.lastPairFailure, null)
+  assert.equal(a.state.lanPairCode, '', 'the code was consumed by the successful dial')
+  assert.equal(b.state.peers[a.deviceId]?.name, a.deviceName)
+  assert.equal(a.state.peers[b.deviceId]?.name, b.deviceName)
   // both can talk in the default room after pairing
   a.sendMessage({ roomId: 'room-default', text: 'hello after pairing', senderKind: 'human' })
   await waitFor(() => b.roomMessages('room-default').some(m => m.text === 'hello after pairing'), { label: 'message delivered' })
+  // and B can talk back
+  b.sendMessage({ roomId: 'room-default', text: 'hello back', senderKind: 'human' })
+  await waitFor(() => a.roomMessages('room-default').some(m => m.text === 'hello back'), { label: 'message delivered back' })
 })
 
 // ---------------------------------------------------------------------------
@@ -1354,7 +1478,7 @@ test('0.9 joinSession 不带 roomId → 绑定默认全局房间（不新建房�
 test('0.9 新配对设备自动加入默认全局房间：acceptLanHello(pairCode) 与 acceptLanWelcome 都会发 room.invite', async (t) => {
   const { core } = await startCore(t)
   const code = core.newLanPairCode()
-  assert.equal(core.acceptLanHello('new-peer', { name: 'NewPeer', card: { name: 'NewPeer' }, pairCode: code }), true)
+  assert.deepEqual(core.acceptLanHello('new-peer', { name: 'NewPeer', card: { name: 'NewPeer' }, pairCode: code }), { ok: true, reason: '' })
   const room = core.room('room-default')
   assert.ok(room, 'default room created on pairing')
   assert.equal(room.title, '同乐者')

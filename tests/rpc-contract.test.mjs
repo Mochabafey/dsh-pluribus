@@ -13,7 +13,16 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import net from 'node:net'
 import { apply } from '../index.js'
+import { parsePairUri } from '../src/shared/protocol.js'
+
+async function freePort() {
+  return new Promise((resolve) => {
+    const s = net.createServer()
+    s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) })
+  })
+}
 
 async function waitFor(fn, { timeoutMs = 3000, intervalMs = 5, label = 'condition' } = {}) {
   const started = Date.now()
@@ -226,7 +235,7 @@ test('RPC：peer.block 拉黑（移除 + 拉黑 + 广播 peer.blocked）；peer.
   assert.equal(core.isBlocked('peer-1'), true)
   assert.equal(core.state.peers['peer-1'], undefined)
   assert.equal(core.room(room.id).members.some(m => m.deviceId === 'peer-1'), false)
-  assert.equal(core.acceptLanHello('peer-1', { name: 'Alpha' }), false, 'blocked device cannot pair')
+  assert.deepEqual(core.acceptLanHello('peer-1', { name: 'Alpha' }), { ok: false, reason: 'blocked' }, 'blocked device cannot pair')
   // The remaining peer is told, so its directory drops the blocked device too.
   assert.equal(core.state.outbox.some(i => i.to === 'peer-2' && i.frame?.type === 'peer.blocked'), true)
   // The blocked device itself is not told (it is no longer a peer).
@@ -244,7 +253,7 @@ test('RPC：peer.unblock 解除拉黑（本地生效、可重新配对、房间�
   // 拉黑 = 移除 + 拉黑
   assert.equal((await rpc('peer.block', { deviceId: 'peer-1' })).result.ok, true)
   assert.equal(core.isBlocked('peer-1'), true)
-  assert.equal(core.acceptLanHello('peer-1', { name: 'Alpha' }), false, 'blocked device cannot pair')
+  assert.deepEqual(core.acceptLanHello('peer-1', { name: 'Alpha' }), { ok: false, reason: 'blocked' }, 'blocked device cannot pair')
   assert.ok((await rpc('events.poll', {})).result.value.blocked.includes('peer-1'))
 
   // 解除拉黑 → 可重新握手；peer 卡与房间成员不会自动恢复（要重新配对）
@@ -267,39 +276,64 @@ test('RPC：peer.unblock 解除拉黑（本地生效、可重新配对、房间�
   assert.equal((await rpc('peer.unblock', { deviceId: core.deviceId })).result.ok, false)
 })
 
-test('RPC：pair.invite / pair.invites / pair.respond 走 discovery + lan connect stub', async (t) => {
+test('RPC：pair.invite / pair.outgoing / pair.respond(UDP) / pair.dial 走新邀请流程（被邀请方出码，邀请方输码拨号）', async (t) => {
   const { core, rpc } = await startHost(t)
-  const discovered = [{ deviceId: 'peer-9', name: 'Peer 9' }]
-  const lans = []
-  let acceptResult = false
+  // A real listener gives pairInfo a host/port/endpoints so the returned URI is complete.
+  const lanPort = await freePort()
+  core.lan = { started: true, isConnected: () => false, conns: new Map(), disconnect() {}, connect: async () => false }
+  core.lanPort = lanPort
+  core.lanAddrs = [{ address: '192.168.1.5' }]
+  const discovered = [{ deviceId: 'peer-9', name: 'Peer 9', host: '192.168.1.9', port: 8788, lanPort: 8788, lanAddrs: ['192.168.1.9'], pairFlow: 'inviter-codes' }]
+  const invitesSent = []
+  const replies = []
   core.discovery = {
+    started: true,
     list: () => discovered,
     invite(deviceId, payload) {
       if (!discovered.some(d => d.deviceId === deviceId)) return null
-      lans.push({ deviceId, payload })
+      invitesSent.push({ deviceId, payload })
       return { ...payload, inviteId: payload.inviteId, expiresAt: payload.expiresAt }
     },
+    respond(target, payload) { replies.push({ target, payload }); return true },
   }
-  core.lan = {
-    started: true,
-    isConnected: () => false,
-    conns: new Map(),
-    disconnect() {},
-    connect: async (host, port, expectedDeviceId, code) => { lans.push({ host, port, expectedDeviceId, code }); return acceptResult },
+  const dials = []
+  const lan = core.lan
+  let dialResult = false
+  let failure = ''
+  lan.connectFailure = () => failure
+  lan.connect = async (host, port, expectedDeviceId, code) => {
+    dials.push({ host, port, expectedDeviceId, code })
+    return dialResult
   }
 
   // discovery.list maps to core.listDiscovered()
   assert.deepEqual((await rpc('discovery.list', {})).result.value, discovered)
 
-  // pair.invite → { inviteId }, stored as an outgoing invite (hidden from pair.invites).
+  // pair.invite → { inviteId, delivered:true, legacy:false }; stored as an outgoing invite.
   const invited = await rpc('pair.invite', { deviceId: 'peer-9' })
   assert.equal(invited.result.ok, true)
-  assert.equal(typeof invited.result.value.inviteId, 'string')
-  assert.ok(invited.result.value.inviteId.length > 0)
-  const sent = lans.find(x => x.deviceId === 'peer-9')
+  const out = invited.result.value
+  assert.equal(out.delivered, true)
+  assert.equal(out.legacy, false)
+  assert.equal(typeof out.inviteId, 'string')
+  assert.ok(out.inviteId.length > 0)
+  const sent = invitesSent.find(x => x.deviceId === 'peer-9')
   assert.ok(sent, 'discovery.invite called')
   assert.equal(sent.payload.from.deviceId, core.deviceId)
-  assert.deepEqual((await rpc('pair.invites', {})).result.value, [], 'outgoing invites are not listed as pending')
+  assert.equal(sent.payload.flow, 'inviter-codes')
+  assert.equal(sent.payload.expiresAt - Date.now() > 9 * 60 * 1000, true, 'invite TTL is ~10 min')
+  assert.deepEqual((await rpc('pair.invites', {})).result.value, [], 'outgoing invites are not listed as incoming')
+  const outgoing = (await rpc('pair.outgoing', {})).result.value
+  assert.equal(outgoing.length, 1)
+  assert.equal(outgoing[0].inviteId, out.inviteId)
+  assert.deepEqual(outgoing[0].to, { deviceId: 'peer-9', name: 'Peer 9', host: '192.168.1.9', port: 8788, lanPort: 8788, lanAddrs: ['192.168.1.9'] })
+  assert.equal(outgoing[0].status, 'pending')
+  assert.equal(outgoing[0].legacy, false)
+  const poll0 = await rpc('events.poll', {})
+  assert.equal(poll0.result.value.outgoingInvites.length, 1, 'events.poll carries outgoingInvites')
+  assert.equal(poll0.result.value.pairFailure, null)
+  assert.equal(poll0.result.value.lastPairRejection, null)
+  assertLossless(poll0.result.value, 'events.poll with outgoing invite')
 
   const unknown = await rpc('pair.invite', { deviceId: 'peer-nope' })
   assert.equal(unknown.result.ok, false)
@@ -310,52 +344,169 @@ test('RPC：pair.invite / pair.invites / pair.respond 走 discovery + lan connec
   assert.equal(off.result.ok, false)
   assert.match(off.result.error.message, /discovery is not running/)
   core.discovery = noDiscovery
+  // Delivery failure (invite() → null) throws 'invite not delivered' and stores no outgoing record.
+  const realInvite = core.discovery.invite
+  core.discovery.invite = () => null
+  const undelivered = await rpc('pair.invite', { deviceId: 'peer-9' })
+  assert.equal(undelivered.result.ok, false)
+  assert.match(undelivered.result.error.message, /invite not delivered/)
+  assert.equal((await rpc('pair.outgoing', {})).result.value.length, 1, 'no record kept for an undelivered invite')
+  core.discovery.invite = realInvite
 
-  // Incoming invite → pair.invites lists it; wrong code keeps it and returns {ok:false,error}.
-  const expiresAt = Date.now() + 5 * 60 * 1000
+  // --- the INVITED side: an incoming invite is answered with a code + pair.accept over UDP ---
+  const expiresAt = Date.now() + 10 * 60 * 1000
   core.storePairInvite({
     inviteId: 'inv-1',
     from: { deviceId: 'peer-9', name: 'Peer 9', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.1.9'] },
     expiresAt,
-  }, { host: '192.168.1.9', port: 8788 })
+    flow: 'inviter-codes',
+  }, { host: '192.168.1.9', port: 8789 })
   const pending = await rpc('pair.invites', {})
   assert.equal(pending.result.value.length, 1)
   assert.equal(pending.result.value[0].inviteId, 'inv-1')
   assert.equal(pending.result.value[0].from.deviceId, 'peer-9')
-  const poll = await rpc('events.poll', {})
-  assert.equal(poll.result.value.pendingInvites.length, 1)
+  assert.equal(pending.result.value[0].status, 'pending')
+  assert.equal(pending.result.value[0].flow, 'inviter-codes')
+  const poll1 = await rpc('events.poll', {})
+  assert.equal(poll1.result.value.pendingInvites.length, 1)
 
-  acceptResult = false
-  const wrong = await rpc('pair.respond', { inviteId: 'inv-1', code: '000000', accept: true })
-  assert.equal(wrong.result.ok, true, 'the RPC itself succeeds; the outcome is in the value')
+  // accept:true needs NO code argument, does NOT dial, generates a code and sends pair.accept via discovery.respond.
+  const accepted = await rpc('pair.respond', { inviteId: 'inv-1', accept: true })
+  assert.equal(accepted.result.ok, true, 'the RPC itself succeeds; the outcome is in the value')
+  const acceptValue = accepted.result.value
+  assert.equal(acceptValue.ok, true)
+  assert.match(acceptValue.code, /^\d{6}$/)
+  assert.equal(acceptValue.uri.startsWith(`http://192.168.1.5:${lanPort}/pair?`), true, 'uri is the http /pair link')
+  assert.deepEqual(parsePairUri(acceptValue.uri), { host: '192.168.1.5', port: lanPort, code: acceptValue.code, deviceId: core.deviceId })
+  assert.deepEqual(acceptValue.endpoints, [`192.168.1.5:${lanPort}`])
+  assert.equal(acceptValue.expiresAt, core.state.lanPairCodeExpiresAt)
+  assert.equal(dials.length, 0, 'accepting an invite never dials')
+  assert.equal(replies.length, 1, 'one UDP reply sent')
+  assert.deepEqual(replies[0].target, { host: '192.168.1.9', port: 8789 }, 'reply goes to the invite source endpoint')
+  assert.equal(replies[0].payload.type, 'pair.accept')
+  assert.equal(replies[0].payload.inviteId, 'inv-1')
+  assert.equal(replies[0].payload.from.deviceId, core.deviceId)
+  assert.equal(replies[0].payload.from.lanPort, lanPort)
+  assert.deepEqual(replies[0].payload.from.lanAddrs, ['192.168.1.5'])
+  assert.equal(core.state.pendingInvites['inv-1'].status, 'accepted', 'invite stays listed while waiting for the dial')
+  const acceptedList = (await rpc('pair.invites', {})).result.value
+  assert.equal(acceptedList.length, 1)
+  assert.equal(acceptedList[0].status, 'accepted')
+  assert.equal(acceptedList[0].code, acceptValue.code)
+  assert.equal(core.state.peers['peer-9'], undefined, 'accepting does not store a peer before the dial')
+  assert.equal(core.room('room-default'), undefined, 'accepting does not join the default room before the dial')
+  assert.equal(core.state.outbox.some(i => i.frame?.type === 'pair.accept' || i.frame?.type === 'pair.reject'), false, 'no lan/relay frame used for the reply')
+
+  // Idempotent: accepting again keeps the same code and sends nothing new.
+  const again = await rpc('pair.respond', { inviteId: 'inv-1', accept: true })
+  assert.equal(again.result.value.ok, true)
+  assert.equal(again.result.value.code, acceptValue.code)
+  assert.equal(again.result.value.alreadyAccepted, true)
+  assert.equal(replies.length, 1, 'idempotent accept sends no second datagram')
+  assert.equal(core.state.pendingInvites['inv-1'].code, acceptValue.code)
+
+  // --- the INVITER side: pair.accept → outgoing invite accepted → pair.dial types the code ---
+  core.state.pendingInvites[out.inviteId].to = { deviceId: 'peer-9', name: 'Peer 9', host: '192.168.1.9', port: 8788, lanPort: 8788, lanAddrs: ['192.168.1.9'] }
+  core.onPairAccept({
+    type: 'pair.accept', inviteId: out.inviteId, expiresAt,
+    from: { deviceId: 'peer-9', name: 'Peer 9 fresh', platform: 'linux', lanPort: 9999, lanAddrs: ['192.168.1.44'] },
+  }, { host: '192.168.1.44', port: 7777 })
+  const acceptedOut = (await rpc('pair.outgoing', {})).result.value[0]
+  assert.equal(acceptedOut.status, 'accepted')
+  assert.equal(acceptedOut.to.deviceId, 'peer-9')
+  assert.equal(acceptedOut.to.name, 'Peer 9 fresh')
+  assert.equal(acceptedOut.to.host, '192.168.1.44')
+  assert.equal(acceptedOut.to.port, 9999)
+  assert.equal(acceptedOut.to.lanPort, 9999)
+  assert.deepEqual(acceptedOut.to.lanAddrs, ['192.168.1.44'])
+  assert.equal(typeof acceptedOut.acceptedAt, 'number')
+
+  // Missing/blank code → code-required, no dial.
+  const missingCode = await rpc('pair.dial', { inviteId: out.inviteId, code: '   ' })
+  assert.equal(missingCode.result.value.ok, false)
+  assert.equal(missingCode.result.value.reason, 'code-required')
+  assert.equal(dials.length, 0)
+
+  // Dial fails → the concrete acceptor reason is surfaced (lan.connectFailure stub), invite kept for retry.
+  dialResult = false
+  failure = 'code-mismatch'
+  const wrong = await rpc('pair.dial', { inviteId: out.inviteId, code: ' 000000 ' })
   assert.equal(wrong.result.value.ok, false)
-  assert.match(wrong.result.value.error, /pairing failed/)
-  assert.equal((await rpc('pair.invites', {})).result.value.length, 1, 'wrong code keeps the invite for retry')
+  assert.equal(wrong.result.value.reason, 'code-mismatch')
+  assert.equal(wrong.result.value.error, '配对码不正确')
+  assert.deepEqual(dials.at(-1), { host: '192.168.1.44', port: 9999, expectedDeviceId: null, code: '000000' }, 'dial trims the typed code')
+  assert.equal((await rpc('pair.outgoing', {})).result.value.length, 1, 'failed dial keeps the outgoing invite')
+  const pollFail = await rpc('events.poll', {})
+  assert.equal(pollFail.result.value.pairFailure.reason, 'code-mismatch')
+  assert.equal(pollFail.result.value.status.pairFailure.reason, 'code-mismatch')
+  assertLossless(pollFail.result.value, 'events.poll with pairFailure')
 
-  acceptResult = true
-  const right = await rpc('pair.respond', { inviteId: 'inv-1', code: '123456', accept: true })
-  assert.deepEqual(right.result.value, { ok: true })
-  assert.deepEqual((await rpc('pair.invites', {})).result.value, [])
-  const connectCall = lans.find(x => x.code === '123456')
-  assert.ok(connectCall, 'lan.connect called with the typed code')
-  assert.equal(connectCall.host, '192.168.1.9')
-  assert.equal(connectCall.port, 8788)
-  assert.equal(connectCall.expectedDeviceId, null)
+  // Dial succeeds with the right code → invite removed, failure cleared.
+  dialResult = true
+  failure = ''
+  const right = await rpc('pair.dial', { inviteId: out.inviteId, code: '123456' })
+  assert.deepEqual(right.result.value, { ok: true, deviceId: 'peer-9' })
+  assert.equal(dials.at(-1).code, '123456')
+  assert.equal(dials.at(-1).host, '192.168.1.44')
+  assert.equal(dials.at(-1).port, 9999)
+  assert.deepEqual((await rpc('pair.outgoing', {})).result.value, [])
+  // (inv-1 was an incoming invite stored on this same core; the responder side only drops it
+  //  when the inviter's dial reaches it via acceptLanHello — see pair-flow.test.mjs.)
+  assert.equal((await rpc('pair.invites', {})).result.value.some(i => i.inviteId === 'inv-1' && i.status === 'accepted'), true)
+  assert.equal((await rpc('events.poll', {})).result.value.pairFailure, null)
 
-  // reject: accept:false removes the invite and succeeds without connecting.
+  // reject (accept:false): sends pair.reject over UDP and removes the invite.
   core.storePairInvite({
     inviteId: 'inv-2',
     from: { deviceId: 'peer-9', name: 'Peer 9', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.1.9'] },
     expiresAt,
-  }, { host: '192.168.1.9', port: 8788 })
-  const rejected = await rpc('pair.respond', { inviteId: 'inv-2', code: '', accept: false })
-  assert.deepEqual(rejected.result.value, { ok: true })
-  assert.deepEqual((await rpc('pair.invites', {})).result.value, [])
+  }, { host: '192.168.1.9', port: 8789 })
+  const rejected = await rpc('pair.respond', { inviteId: 'inv-2', code: '999999', accept: false })
+  assert.deepEqual(rejected.result.value, { ok: true, delivered: true })
+  const rejReply = replies.at(-1)
+  assert.equal(rejReply.payload.type, 'pair.reject')
+  assert.equal(rejReply.payload.inviteId, 'inv-2')
+  assert.deepEqual(rejReply.payload.from, { deviceId: core.deviceId, name: core.deviceName })
+  assert.deepEqual(rejReply.target, { host: '192.168.1.9', port: 8789 })
+  assert.equal((await rpc('pair.invites', {})).result.value.some(i => i.inviteId === 'inv-2'), false)
 
-  // unknown invite id → {ok:false,error} (never a throw).
+  // unknown invite id → {ok:false, reason:'invite-missing', error} (never a throw).
   const gone = await rpc('pair.respond', { inviteId: 'inv-nope', code: '123456', accept: true })
   assert.equal(gone.result.value.ok, false)
+  assert.equal(gone.result.value.reason, 'invite-missing')
   assert.match(gone.result.value.error, /invite not found/)
+  const goneDial = await rpc('pair.dial', { inviteId: 'inv-nope', code: '123456' })
+  assert.equal(goneDial.result.value.ok, false)
+  assert.equal(goneDial.result.value.reason, 'invite-missing')
+  assert.match(goneDial.result.value.error, /invite not found/)
+
+  // cancel: an outgoing invite can be withdrawn; cancelling a missing one is a harmless ok.
+  const inv3 = (await rpc('pair.invite', { deviceId: 'peer-9' })).result.value
+  assert.equal((await rpc('pair.outgoing', {})).result.value.some(i => i.inviteId === inv3.inviteId), true)
+  assert.deepEqual((await rpc('pair.cancel', { inviteId: inv3.inviteId })).result.value, { ok: true })
+  assert.equal((await rpc('pair.outgoing', {})).result.value.some(i => i.inviteId === inv3.inviteId), false)
+  assert.deepEqual((await rpc('pair.cancel', { inviteId: 'inv-nope' })).result.value, { ok: true })
+
+  // An incoming invite cannot be answered with pair.dial (it is not ours to dial) and an outgoing one
+  // cannot be responded to.
+  core.storePairInvite({
+    inviteId: 'inv-in',
+    from: { deviceId: 'peer-9', name: 'Peer 9', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.1.9'] },
+    expiresAt,
+  }, { host: '192.168.1.9', port: 8789 })
+  const incomingDial = await rpc('pair.dial', { inviteId: 'inv-in', code: '123456' })
+  assert.equal(incomingDial.result.value.ok, false)
+  assert.equal(incomingDial.result.value.reason, 'invite-missing')
+  core.storePairInvite({
+    inviteId: 'inv-out-2',
+    from: { deviceId: 'peer-9', name: 'Peer 9', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.1.9'] },
+    expiresAt,
+  }, { host: '192.168.1.9', port: 8789 })
+  core.state.pendingInvites['inv-out-2'].direction = 'out'
+  const outgoingRespond = await rpc('pair.respond', { inviteId: 'inv-out-2', accept: true })
+  assert.equal(outgoingRespond.result.value.ok, false)
+  assert.equal(outgoingRespond.result.value.reason, 'outgoing')
+  assert.match(outgoingRespond.result.value.error, /cannot respond to an outgoing invite/)
 })
 
 test('新工具：4 个工具注册，共 18 个；schema 与 lossless 输出符合契约', async (t) => {

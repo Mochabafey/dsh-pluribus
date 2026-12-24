@@ -68,7 +68,20 @@ export function newId(prefix = '') {
 
 export const PAIR_URI_PREFIX = 'pluribus://pair'
 
-/** Build the `pluribus://pair?host=…&port=…&code=…&deviceId=…` URI ("" without a host). */
+/**
+ * Pairing code and pair-invite lifetime: both 10 minutes. `core.newLanPairCode`
+ * stamps `lanPairCodeExpiresAt` with `PAIR_CODE_TTL_MS`; `core.invitePair` and
+ * `DiscoveryService.invite` use `PAIR_INVITE_TTL_MS`. The two are deliberately
+ * equal so a freshly generated code never outlives (or dies before) the invite
+ * exchange that hands it over. Tests assert all three constants agree.
+ */
+export const PAIR_CODE_TTL_MS = 10 * 60 * 1000
+export const PAIR_INVITE_TTL_MS = PAIR_CODE_TTL_MS
+
+/**
+ * Build the `pluribus://pair?host=…&port=…&code=…&deviceId=…` URI ("" without a host).
+ * Compatibility form (v0.3.0); QR codes and the pairing cards use `pairHttpUri`.
+ */
 export function pairUri({ host, port, code, deviceId } = {}) {
   const h = String(host || '').trim()
   if (!h) return ''
@@ -80,13 +93,41 @@ export function pairUri({ host, port, code, deviceId } = {}) {
   return `${PAIR_URI_PREFIX}?${params.toString()}`
 }
 
-/** Parse a `pluribus://pair?...` URI (or the bare query) → { host, port, code, deviceId } | null. */
+/**
+ * Build the http(s) pairing link placed in QR codes:
+ * `http://<host>:<port>/pair?host=…&port=…&code=…&deviceId=…`.
+ * Opening it in a browser shows the host's self-contained `/pair` page; pasting
+ * it into the Pluribus pairing form parses back via `parsePairUri`. Returns ""
+ * without a host or a valid TCP port.
+ */
+export function pairHttpUri({ host, port, code, deviceId } = {}) {
+  const h = String(host || '').trim()
+  const p = Number(port)
+  if (!h || !Number.isInteger(p) || p < 1 || p > 65535) return ''
+  const params = new URLSearchParams()
+  params.set('host', h)
+  params.set('port', String(p))
+  if (code) params.set('code', String(code))
+  if (deviceId) params.set('deviceId', String(deviceId))
+  return `http://${h}:${p}/pair?${params.toString()}`
+}
+
+/**
+ * Parse a pairing URI → { host, port, code, deviceId } | null.
+ * Accepts `pluribus://pair?host=…&port=…&code=…&deviceId=…`, the bare query
+ * (`?host=…&port=…`), a loose `…?host=…&port=…` string, and absolute
+ * `http(s)://host:port/pair?host=…&port=…&code=…&deviceId=…` web pairing URLs.
+ * For http(s) URLs the pathname must be `/pair` (trailing slash ok); a non-empty
+ * `host` / valid `port` query param wins over `url.hostname` / `url.port`.
+ */
 export function parsePairUri(uri) {
   const raw = String(uri || '').trim()
   if (!raw) return null
+  if (/^https?:\/\//i.test(raw)) return parsePairHttpUri(raw)
   let query = ''
   if (raw.startsWith(PAIR_URI_PREFIX)) query = raw.slice(PAIR_URI_PREFIX.length).replace(/^\?/, '')
   else if (raw.startsWith('?')) query = raw.slice(1)
+  else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) return null
   else if (raw.includes('host=') && raw.includes('port=')) query = raw.replace(/^.*?\?/, '')
   else return null
   let params
@@ -94,6 +135,27 @@ export function parsePairUri(uri) {
   const host = String(params.get('host') || '').trim()
   const port = Number(params.get('port'))
   if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  return {
+    host,
+    port,
+    code: String(params.get('code') || '').trim(),
+    deviceId: String(params.get('deviceId') || '').trim(),
+  }
+}
+
+/** Parse an absolute `http(s)://…/pair?…` pairing URL; the query host/port override the authority. */
+function parsePairHttpUri(raw) {
+  let url
+  try { url = new URL(raw) } catch { return null }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  if (url.pathname !== '/pair' && url.pathname !== '/pair/') return null
+  const params = url.searchParams
+  const host = String(params.get('host') || '').trim() || url.hostname
+  // A query `port` that is present must be valid; only an absent one falls back to the URL port.
+  const portText = params.has('port') ? String(params.get('port')).trim() : url.port
+  if (!host || !/^\d+$/.test(portText)) return null
+  const port = Number(portText)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null
   return {
     host,
     port,

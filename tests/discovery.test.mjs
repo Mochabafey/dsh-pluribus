@@ -11,12 +11,13 @@ import { createSocket } from 'node:dgram'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   DiscoveryService, createDiscoveryService, validateBeacon, validatePairInvite,
-  defaultBroadcastAddresses, BEACON_TYPE, PAIR_INVITE_TYPE, DISCOVERY_PORT,
-  DEFAULT_INTERVAL_MS, DEFAULT_TTL_MS,
+  validatePairAccept, validatePairReject,
+  defaultBroadcastAddresses, BEACON_TYPE, PAIR_INVITE_TYPE, PAIR_ACCEPT_TYPE, PAIR_REJECT_TYPE, DISCOVERY_PORT,
+  DEFAULT_INTERVAL_MS, DEFAULT_TTL_MS, DEFAULT_INVITE_TTL_MS,
 } from '../src/host/discovery.js'
 
 function makeCore(id, name, port, addrs = ['127.0.0.1']) {
-  const hooks = { beacons: [], invites: [], changes: [] }
+  const hooks = { beacons: [], invites: [], accepts: [], rejects: [], changes: [] }
   const core = {
     deviceId: id,
     deviceName: name,
@@ -25,6 +26,8 @@ function makeCore(id, name, port, addrs = ['127.0.0.1']) {
     log: { warn() {} },
     onDiscoveryBeacon(beacon) { hooks.beacons.push(beacon) },
     onPairInvite(invite, meta) { hooks.invites.push({ invite, meta }) },
+    onPairAccept(invite, meta) { hooks.accepts.push({ invite, meta }) },
+    onPairReject(invite, meta) { hooks.rejects.push({ invite, meta }) },
     onDiscoveryChange(list) { hooks.changes.push(list) },
   }
   return { core, hooks }
@@ -214,7 +217,11 @@ test('UDP：invite 单播 pair.invite 到发现源地址；未知设备返回 nu
   assert.equal(invite.from.platform, process.platform)
   assert.equal(invite.from.lanPort, 8788)
   assert.deepEqual(invite.from.lanAddrs, ['10.1.1.2'])
-  assert.ok(invite.expiresAt >= before + 4 * 60 * 1000 && invite.expiresAt <= Date.now() + 6 * 60 * 1000, '5 minute expiry')
+  // §11.1 (pairing rework, supersedes the old 5-minute invite): pair-invite TTL = 10 minutes.
+  assert.ok(invite.expiresAt >= before + 9 * 60 * 1000 && invite.expiresAt <= Date.now() + 11 * 60 * 1000, '10 minute expiry')
+  assert.equal(DEFAULT_INVITE_TTL_MS, 10 * 60 * 1000)
+  // invite() samples Date.now() itself, so allow the same-millisecond tolerance.
+  assert.ok(invite.expiresAt - before >= DEFAULT_INVITE_TTL_MS && invite.expiresAt - before <= DEFAULT_INVITE_TTL_MS + 1000, 'expiresAt ≈ now + DEFAULT_INVITE_TTL_MS')
 
   await waitFor(() => hooksB.invites.length === 1, { label: 'B got pair.invite' })
   const got = hooksB.invites[0]
@@ -333,3 +340,237 @@ test('send failure warnings are throttled per target (no log spam on unreachable
   svc._sendError('198.51.100.255', 1, new Error('EHOSTUNREACH'))
   assert.equal(calls.filter(c => c.includes('198.51.100.255')).length, 2, 'one warning per target per minute')
 })
+
+test('pair.accept / pair.reject 常量', () => {
+  assert.equal(PAIR_ACCEPT_TYPE, 'pair.accept')
+  assert.equal(PAIR_REJECT_TYPE, 'pair.reject')
+})
+
+test('validatePairAccept：校验接受方 LAN 端点，过期/自身/伪造被拒', () => {
+  const now = Date.now()
+  const good = {
+    type: PAIR_ACCEPT_TYPE, inviteId: 'inv-acc-1',
+    from: { deviceId: 'dev-acc', name: 'Acc', platform: 'darwin', lanPort: 8790, lanAddrs: ['192.168.1.20'] },
+    expiresAt: now + 60_000,
+  }
+  assert.deepEqual(validatePairAccept(good, { selfId: 'dev-inv', now }), good)
+  // Optional name/platform default to '', fields are trimmed.
+  const trimmed = validatePairAccept({
+    ...good, inviteId: '  inv-acc-trim  ',
+    from: { deviceId: '  dev-acc  ', lanPort: 8790, lanAddrs: [' 192.168.1.20 '] },
+  }, { selfId: 'dev-inv', now })
+  assert.deepEqual(trimmed, {
+    type: PAIR_ACCEPT_TYPE, inviteId: 'inv-acc-trim',
+    from: { deviceId: 'dev-acc', name: '', platform: '', lanPort: 8790, lanAddrs: ['192.168.1.20'] },
+    expiresAt: good.expiresAt,
+  })
+  // Identity / expiry / structure.
+  assert.equal(validatePairAccept(good, { selfId: 'dev-acc', now }), null, 'self accept rejected')
+  assert.equal(validatePairAccept({ ...good, expiresAt: now }, { now }), null, 'expiresAt === now rejected')
+  assert.equal(validatePairAccept({ ...good, expiresAt: now - 1 }, { now }), null, 'expired accept rejected')
+  assert.equal(validatePairAccept({ ...good, expiresAt: 'later' }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, expiresAt: NaN }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, expiresAt: Infinity }, { now }), null)
+  assert.equal(validatePairAccept(null, { now }), null)
+  assert.equal(validatePairAccept('pair.accept', { now }), null)
+  assert.equal(validatePairAccept([good], { now }), null)
+  // Type and invite id.
+  assert.equal(validatePairAccept({ ...good, type: PAIR_REJECT_TYPE }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, type: 'pair.accepted' }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, inviteId: '' }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, inviteId: '   ' }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, inviteId: 'a\nb' }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, inviteId: 123 }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, inviteId: 'x'.repeat(129) }, { now }), null)
+  // from: required object with a valid identity, and a DIALABLE LAN endpoint.
+  const { from: _omitFrom, ...withoutFrom } = good
+  assert.equal(validatePairAccept(withoutFrom, { now }), null)
+  assert.equal(validatePairAccept({ ...good, from: null }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, from: [] }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, from: { ...good.from, deviceId: '' } }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, from: { ...good.from, deviceId: 'a\tb' } }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, from: { ...good.from, name: 123 } }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, from: { ...good.from, platform: 123 } }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, from: { ...good.from, lanPort: 0 } }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, from: { ...good.from, lanPort: 65536 } }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, from: { ...good.from, lanPort: 8790.5 } }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, from: { ...good.from, lanPort: '8790' } }, { now }), null)
+  const { lanPort: _omitPort, ...fromNoPort } = good.from
+  assert.equal(validatePairAccept({ ...good, from: fromNoPort }, { now }), null, 'accept without lanPort rejected')
+  assert.equal(validatePairAccept({ ...good, from: { ...good.from, lanAddrs: undefined } }, { now }), null, 'accept without lanAddrs rejected')
+  assert.equal(validatePairAccept({ ...good, from: { ...good.from, lanAddrs: 'x' } }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, from: { ...good.from, lanAddrs: [123] } }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, from: { ...good.from, lanAddrs: new Array(17).fill('10.0.0.1') } }, { now }), null)
+  assert.equal(validatePairAccept({ ...good, from: { ...good.from, lanAddrs: [] } }, { now }).from.lanAddrs.length, 0, 'empty lanAddrs list allowed')
+})
+
+test('validatePairReject：只保留 deviceId/name，忽略端点信息，过期/自身/伪造被拒', () => {
+  const now = Date.now()
+  const good = {
+    type: PAIR_REJECT_TYPE, inviteId: 'inv-rej-1',
+    from: { deviceId: 'dev-rej', name: 'Rej' },
+    expiresAt: now + 60_000,
+  }
+  assert.deepEqual(validatePairReject(good, { selfId: 'dev-inv', now }), good)
+  // Endpoint fields are tolerated on a reject and dropped from the normalized shape.
+  assert.deepEqual(validatePairReject({
+    ...good, from: { ...good.from, platform: 'linux', lanPort: 8788, lanAddrs: ['10.0.0.3'] },
+  }, { selfId: 'dev-inv', now }), good)
+  // name is optional (defaults to ''), other fields trim.
+  assert.deepEqual(validatePairReject({ ...good, from: { deviceId: ' dev-rej ' } }, { now }), {
+    type: PAIR_REJECT_TYPE, inviteId: 'inv-rej-1', from: { deviceId: 'dev-rej', name: '' }, expiresAt: good.expiresAt,
+  })
+  // Identity / expiry / structure.
+  assert.equal(validatePairReject(good, { selfId: 'dev-rej', now }), null, 'self reject rejected')
+  assert.equal(validatePairReject({ ...good, expiresAt: now }, { now }), null, 'expiresAt === now rejected')
+  assert.equal(validatePairReject({ ...good, expiresAt: now - 1 }, { now }), null, 'expired reject rejected')
+  assert.equal(validatePairReject({ ...good, expiresAt: 'later' }, { now }), null)
+  assert.equal(validatePairReject({ ...good, expiresAt: NaN }, { now }), null)
+  assert.equal(validatePairReject(null, { now }), null)
+  assert.equal(validatePairReject('pair.reject', { now }), null)
+  assert.equal(validatePairReject([good], { now }), null)
+  // Type and invite id.
+  assert.equal(validatePairReject({ ...good, type: PAIR_ACCEPT_TYPE }, { now }), null)
+  assert.equal(validatePairReject({ ...good, type: 'pair.rejected' }, { now }), null)
+  assert.equal(validatePairReject({ ...good, inviteId: '' }, { now }), null)
+  assert.equal(validatePairReject({ ...good, inviteId: '   ' }, { now }), null)
+  assert.equal(validatePairReject({ ...good, inviteId: 'a\nb' }, { now }), null)
+  assert.equal(validatePairReject({ ...good, inviteId: 123 }, { now }), null)
+  // from: required object with a valid identity.
+  assert.equal(validatePairReject({ ...good, from: null }, { now }), null)
+  assert.equal(validatePairReject({ ...good, from: 'dev-rej' }, { now }), null)
+  assert.equal(validatePairReject({ ...good, from: { ...good.from, deviceId: '' } }, { now }), null)
+  assert.equal(validatePairReject({ ...good, from: { ...good.from, deviceId: 123 } }, { now }), null)
+  assert.equal(validatePairReject({ ...good, from: { ...good.from, name: 123 } }, { now }), null)
+})
+
+test('UDP：respond 单播 pair.accept / pair.reject，钩子收到规范化报文与来源 meta', async (t) => {
+  const { core: coreA } = makeCore('dev-resp-a', 'Responder', 8788, ['10.1.1.2'])
+  const { core: coreB, hooks: hooksB } = makeCore('dev-resp-b', 'Inviter', 8790)
+  const b = new DiscoveryService(coreB, { port: 0, host: '127.0.0.1', intervalMs: 60_000, sendAddresses: [] })
+  t.after(() => b.stop())
+  const bPort = await b.start()
+  const a = new DiscoveryService(coreA, { port: 0, host: '127.0.0.1', intervalMs: 60_000, sendAddresses: [] })
+  t.after(() => a.stop())
+  const aPort = await a.start()
+  const now = Date.now()
+
+  const accept = {
+    type: PAIR_ACCEPT_TYPE, inviteId: 'inv-resp-1',
+    from: { deviceId: 'dev-resp-a', name: 'Responder', platform: process.platform, lanPort: 8788, lanAddrs: ['10.1.1.2'] },
+    expiresAt: now + 60_000,
+  }
+  assert.equal(a.respond({ host: '127.0.0.1', port: bPort }, accept), true)
+  await waitFor(() => hooksB.accepts.length === 1, { label: 'B got pair.accept' })
+  const gotAccept = hooksB.accepts[0]
+  assert.deepEqual(gotAccept.invite, accept, 'normalized accept matches the sent payload')
+  assert.deepEqual(gotAccept.meta, { host: '127.0.0.1', port: aPort }, 'meta is the UDP source endpoint')
+
+  const reject = {
+    type: PAIR_REJECT_TYPE, inviteId: 'inv-resp-2',
+    from: { deviceId: 'dev-resp-a', name: 'Responder' },
+    expiresAt: now + 60_000,
+  }
+  assert.equal(a.respond({ host: '127.0.0.1', port: bPort }, reject), true)
+  await waitFor(() => hooksB.rejects.length === 1, { label: 'B got pair.reject' })
+  const gotReject = hooksB.rejects[0]
+  assert.deepEqual(gotReject.invite, reject, 'normalized reject matches the sent payload')
+  assert.deepEqual(gotReject.meta, { host: '127.0.0.1', port: aPort }, 'meta is the UDP source endpoint')
+  assert.equal(hooksB.invites.length, 0, 'accept/reject never trigger onPairInvite')
+})
+
+test('UDP：伪造/过期/自身的 pair.accept / pair.reject 不触发钩子，随后合法报文送达', async (t) => {
+  const { core, hooks } = makeCore('self-acc', 'Self', 8788)
+  const svc = new DiscoveryService(core, { port: 0, host: '127.0.0.1', intervalMs: 60_000, sendAddresses: [] })
+  t.after(() => svc.stop())
+  const port = await svc.start()
+  const raw = await rawSocket(t)
+  const now = Date.now()
+  const accept = {
+    type: PAIR_ACCEPT_TYPE, inviteId: 'ia1',
+    from: { deviceId: 'dev-other', name: 'Other', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.9.9'] },
+    expiresAt: now + 60_000,
+  }
+  const reject = {
+    type: PAIR_REJECT_TYPE, inviteId: 'ir1',
+    from: { deviceId: 'dev-other', name: 'Other' },
+    expiresAt: now + 60_000,
+  }
+  const { from: _omitAcceptFrom, ...acceptNoFrom } = accept
+  const { from: _omitRejectFrom, ...rejectNoFrom } = reject
+  await sendRaw(raw, { ...accept, expiresAt: now - 1000 }, port)
+  await sendRaw(raw, { ...accept, from: { ...accept.from, deviceId: 'self-acc' } }, port)
+  await sendRaw(raw, { ...accept, inviteId: '' }, port)
+  await sendRaw(raw, acceptNoFrom, port)
+  await sendRaw(raw, { ...accept, from: { ...accept.from, lanPort: 0 } }, port)
+  await sendRaw(raw, { ...accept, from: { ...accept.from, lanAddrs: 'not-an-array' } }, port)
+  await sendRaw(raw, { ...accept, type: 'pair.accepted' }, port)
+  await sendRaw(raw, { ...reject, expiresAt: now - 1000 }, port)
+  await sendRaw(raw, { ...reject, from: { ...reject.from, deviceId: 'self-acc' } }, port)
+  await sendRaw(raw, rejectNoFrom, port)
+  await sendRaw(raw, { ...reject, inviteId: '   ' }, port)
+  await sendRaw(raw, { ...reject, type: 'pair.rejected' }, port)
+  await sendRaw(raw, [accept], port)
+  await sendRaw(raw, 'garbage', port)
+  await delay(120)
+  assert.equal(hooks.accepts.length, 0, 'no invalid accept delivered')
+  assert.equal(hooks.rejects.length, 0, 'no invalid reject delivered')
+  assert.equal(hooks.invites.length, 0, 'invalid accept/reject never leak into onPairInvite')
+
+  await sendRaw(raw, accept, port)
+  await sendRaw(raw, reject, port)
+  await waitFor(() => hooks.accepts.length === 1 && hooks.rejects.length === 1, { label: 'valid accept/reject delivered' })
+  assert.equal(hooks.accepts[0].invite.inviteId, 'ia1')
+  assert.equal(hooks.accepts[0].meta.host, '127.0.0.1')
+  assert.equal(hooks.accepts[0].meta.port, raw.address().port)
+  assert.equal(hooks.rejects[0].invite.inviteId, 'ir1')
+  assert.equal(hooks.rejects[0].meta.port, raw.address().port)
+})
+
+test('respond()：非法 target 或服务停止返回 false，合法发送不修改 payload', async (t) => {
+  const { core: coreA } = makeCore('dev-rsvp-a', 'Sender', 8788, ['127.0.0.1'])
+  const { core: coreB, hooks: hooksB } = makeCore('dev-rsvp-b', 'Receiver', 8790)
+  const b = new DiscoveryService(coreB, { port: 0, host: '127.0.0.1', intervalMs: 60_000, sendAddresses: [] })
+  t.after(() => b.stop())
+  const bPort = await b.start()
+  const a = new DiscoveryService(coreA, { port: 0, host: '127.0.0.1', intervalMs: 60_000, sendAddresses: [] })
+  t.after(() => a.stop())
+  await a.start()
+
+  const payload = {
+    type: PAIR_ACCEPT_TYPE, inviteId: 'inv-rsvp-1',
+    from: { deviceId: 'dev-rsvp-a', name: 'Sender', platform: process.platform, lanPort: 8788, lanAddrs: ['127.0.0.1'] },
+    expiresAt: Date.now() + 60_000,
+  }
+  const snapshot = JSON.stringify(payload)
+  // Not started yet → false.
+  const idle = new DiscoveryService(coreA, { port: 0, host: '127.0.0.1', sendAddresses: [] })
+  assert.equal(idle.respond({ host: '127.0.0.1', port: bPort }, payload), false, 'not started')
+  // Invalid targets → false, nothing sent.
+  assert.equal(a.respond({ host: '', port: 0 }, payload), false)
+  assert.equal(a.respond({ host: '   ', port: bPort }, payload), false)
+  assert.equal(a.respond({ host: 123, port: bPort }, payload), false)
+  assert.equal(a.respond({ host: '127.0.0.1', port: 0 }, payload), false)
+  assert.equal(a.respond({ host: '127.0.0.1', port: 65536 }, payload), false)
+  assert.equal(a.respond({ host: '127.0.0.1', port: 1234.5 }, payload), false)
+  assert.equal(a.respond({ host: '127.0.0.1', port: '1234' }, payload), false)
+  assert.equal(a.respond(null, payload), false)
+  assert.equal(a.respond('127.0.0.1:1234', payload), false)
+  await delay(80)
+  assert.equal(hooksB.accepts.length, 0, 'invalid targets send nothing')
+
+  // Valid target: delivered intact, payload not mutated.
+  const frozen = Object.freeze({ ...payload, from: Object.freeze({ ...payload.from, lanAddrs: Object.freeze([...payload.from.lanAddrs]) }) })
+  assert.equal(a.respond({ host: '127.0.0.1', port: bPort }, frozen), true)
+  await waitFor(() => hooksB.accepts.length === 1, { label: 'valid respond delivered' })
+  assert.deepEqual(hooksB.accepts[0].invite, payload)
+  assert.equal(JSON.stringify(payload), snapshot, 'payload unchanged')
+  assert.equal(JSON.stringify(frozen), snapshot, 'frozen payload unchanged')
+
+  // After stop() → false, and nothing else arrives.
+  a.stop()
+  assert.equal(a.respond({ host: '127.0.0.1', port: bPort }, payload), false, 'stopped')
+  await delay(80)
+  assert.equal(hooksB.accepts.length, 1, 'no datagram after stop')
+})
+

@@ -421,17 +421,48 @@ window.__ModuleLoader__.load({
       'pair.discovered.empty': '还没有发现局域网内的同乐者设备（每 5 秒广播一次）',
       'pair.lastSeen': '最后发现 {time}',
       'pair.invite': '邀请配对',
-      'pair.invite.sent': '已向 {name} 发送配对邀请，等待对方确认',
+      'pair.invite.sent': '已向 {name} 发送配对邀请，等待对方同意',
+      'pair.invite.undelivered': '邀请未送达',
+      'pair.invite.legacy': '对方版本较旧，请改用二维码/手动方式',
+      'pair.invite.failed': '发送配对邀请失败',
+      'pair.invite.notDiscovered': '没有发现该设备，请刷新后重试',
       'pair.myCode': '我的配对码',
       'pair.myCode.generate': '生成配对码',
-      'pair.myCode.hint': '生成后把配对码发给对方（一次性，重新生成会替换旧的）',
+      'pair.myCode.hint': '把配对码或二维码给对方；一次性，重新生成会替换旧的。',
       'pair.qr.hint': '让对方用相机扫这个二维码，或在它的「同乐者 → 配对」里扫；也可以直接念下面的地址 + 配对码。',
       'pair.manual': '用地址配对',
       'pair.manual.code': '对方配对码',
+      'pair.paste.label': '粘贴配对链接',
+      'pair.paste.placeholder': 'http://…/pair?... 或 pluribus://pair?...',
+      'pair.paste.connect': '连接',
+      'pair.paste.invalid': '无效的配对链接',
+      'pair.paste.hint': '粘贴对方页面或二维码里的 http://…/pair?... 链接（也支持 pluribus://pair?...），点「连接」即可配对。',
+      'pair.card.refresh': '刷新',
+      'pair.card.pin': '固定',
+      'pair.card.pinned': '已固定',
+      'pair.card.code': '当前配对码',
+      'pair.card.expired': '已过期，请点「刷新」生成新配对码',
+      'pair.card.burned': '已失效，请重新生成',
+      'pair.card.none': '未生成',
+      'pair.card.incomingHold': '有进行中的配对邀请，暂时保留当前配对码',
+      'pair.card.autoHint': '进入本页会自动生成新配对码，并每 10 分钟轮换。',
+      'pair.card.pinnedHint': '已固定：进入本页不会重新生成配对码；停留本页时每 10 分钟仍会轮换，也可点「刷新」立即生成。',
+      'pair.card.expires': '有效期至 {time}',
+      'pair.card.uri': '配对链接',
+      'pair.outgoing.title': '已发出的邀请',
+      'pair.outgoing.pair': '配对',
+      'pair.outgoing.cancel': '取消',
+      'pair.outgoing.ok': '配对成功',
+      'pair.outgoing.code': '配对码',
+      'pair.outgoing.codePlaceholder': '6 位配对码',
+      'pair.outgoing.expires': '{time} 前有效',
+      'pair.outgoing.empty': '没有已发出的邀请',
       'pair.pending': '待处理的配对邀请',
       'pair.pending.empty': '没有待处理的配对邀请',
       'pair.pending.code': '对方配对码',
-      'pair.pending.accept': '接受',
+      'pair.pending.codeShown': '已同意，等待对方输入配对码',
+      'pair.pending.waiting': '等待你同意',
+      'pair.pending.accept': '同意',
       'pair.pending.reject': '拒绝',
       'pair.pending.expires': '{time} 前有效',
       'pair.pending.codeRequired': '请输入对方的配对码',
@@ -444,11 +475,44 @@ window.__ModuleLoader__.load({
       'pair.request.otherCode': '对方配对码',
       'pair.request.otherCode.placeholder': '6 位配对码',
       'pair.request.codeRequired': '请输入对方的配对码',
-      'pair.request.accept': '确认配对',
+      'pair.request.accept': '同意',
       'pair.request.reject': '拒绝',
+      'pair.request.dial': '配对',
+      'pair.request.cancel': '取消',
+      'pair.request.close': '关闭',
+      'pair.request.code': '配对码',
+      'pair.request.waiting': '等待对方同意…',
+      'pair.request.acceptedWaiting': '已同意，等待对方输入配对码',
+      'pair.request.acceptedHint': '对方已同意，请输入配对码',
+      'pair.request.legacy': '对方版本较旧，请改用二维码/手动方式',
+      'pair.request.expired': '邀请已过期',
+      'pair.request.peerRejected': '对方拒绝了配对邀请',
       'pair.request.failed': '配对失败，可重试',
       'pair.request.expires': '{time} 前有效',
       'pair.request.more': '还有 {count} 个配对请求',
+      'pair.fail.no-code-open': '对方尚未生成配对码，请让对方点「同意」',
+      'pair.fail.code-mismatch': '配对码不正确',
+      'pair.fail.code-expired': '配对码已过期，请让对方刷新配对码',
+      'pair.fail.code-burned': '配对码已失效，请让对方重新生成',
+      'pair.fail.blocked': '已被对方拉黑',
+      'pair.fail.timeout': '连接超时',
+      'pair.fail.unreachable': '无法连接到对方设备（地址不可达）',
+      'pair.fail.not-accepted': '对方尚未同意，请等待对方同意后再输入配对码',
+      'pair.fail.invite-missing': '邀请不存在或已过期',
+      'pair.fail.code-required': '请输入配对码',
+      'pair.fail.undelivered': '邀请未送达，请重试',
+      'pair.fail.no-endpoint': '邀请里没有可用的局域网地址',
+      'pair.fail.lan-off': '本机局域网未就绪，请检查局域网监听',
+      'pair.fail.outgoing': '不能回应自己发出的邀请',
+      'pair.fail.missing-signature': '身份校验失败',
+      'pair.fail.bad-signature': '身份校验失败',
+      'pair.fail.unknown': '配对失败，请重试',
+      'pair.personal.title': '个人信息',
+      'pair.personal.unavailable': '账号不可用',
+      'pair.personal.signedOut': '未登录',
+      'pair.personal.failed': '读取账号资料失败',
+      'pair.personal.userId': '用户 ID',
+      'pair.personal.scan': '扫描添加',
       'confirm.again': '再点一次确认',
       'confirm.cancel': '取消',
       'global.refresh': '刷新',
@@ -509,6 +573,7 @@ window.__ModuleLoader__.load({
       'group.empty': '还没有共享分组',
       'admin.subtitle': '@ 派发 · 原生会话承载 · 自动发现配对',
       'admin.section.local': '本机',
+      'admin.section.personal': '个人信息',
       'admin.section.pair': '配对',
       'admin.section.devices': '设备',
       'admin.section.groups': '分组',
@@ -615,16 +680,47 @@ window.__ModuleLoader__.load({
       'pair.lastSeen': 'last seen {time}',
       'pair.invite': 'Invite to pair',
       'pair.invite.sent': 'Pairing invite sent to {name}; waiting for them to accept',
+      'pair.invite.undelivered': 'The invite was not delivered',
+      'pair.invite.legacy': 'The other device is on an older version; use QR or manual pairing instead',
+      'pair.invite.failed': 'Could not send the pairing invite',
+      'pair.invite.notDiscovered': 'Device not discovered; refresh and try again',
       'pair.myCode': 'My pairing code',
       'pair.myCode.generate': 'Generate code',
-      'pair.myCode.hint': 'Give this code to the other device (one-time; generating again replaces it)',
+      'pair.myCode.hint': 'Give this code or QR to the other device (one-time; generating again replaces it).',
       'pair.qr.hint': 'Have the other device scan this QR code with its camera (or in its Pluribus → Pairing); you can also just read out the address + code below.',
       'pair.manual': 'Pair by address',
       'pair.manual.code': 'Their pairing code',
+      'pair.paste.label': 'Paste pairing link',
+      'pair.paste.placeholder': 'http://…/pair?... or pluribus://pair?...',
+      'pair.paste.connect': 'Connect',
+      'pair.paste.invalid': 'Invalid pairing link',
+      'pair.paste.hint': 'Paste the http://…/pair?... link from the other device\'s page or QR (pluribus://pair?... also works) and click Connect.',
+      'pair.card.refresh': 'Refresh',
+      'pair.card.pin': 'Pin',
+      'pair.card.pinned': 'Pinned',
+      'pair.card.code': 'Current pairing code',
+      'pair.card.expired': 'Expired — click Refresh to generate a new code',
+      'pair.card.burned': 'Invalidated — generate a new code',
+      'pair.card.none': 'Not generated',
+      'pair.card.incomingHold': 'An incoming pairing invite is in progress; keeping the current code',
+      'pair.card.autoHint': 'Entering this page generates a new code; it rotates every 10 minutes.',
+      'pair.card.pinnedHint': 'Pinned: entering this page does not regenerate the code; while you stay here it still rotates every 10 minutes, or click Refresh now.',
+      'pair.card.expires': 'Valid until {time}',
+      'pair.card.uri': 'Pairing link',
+      'pair.outgoing.title': 'Sent invites',
+      'pair.outgoing.pair': 'Pair',
+      'pair.outgoing.cancel': 'Cancel',
+      'pair.outgoing.ok': 'Paired',
+      'pair.outgoing.code': 'Pairing code',
+      'pair.outgoing.codePlaceholder': '6-digit pairing code',
+      'pair.outgoing.expires': 'valid until {time}',
+      'pair.outgoing.empty': 'No sent invites',
       'pair.pending': 'Pending pairing invites',
       'pair.pending.empty': 'No pending pairing invites',
       'pair.pending.code': 'Their pairing code',
-      'pair.pending.accept': 'Accept',
+      'pair.pending.codeShown': 'Agreed — waiting for the other device to enter the code',
+      'pair.pending.waiting': 'Waiting for your agreement',
+      'pair.pending.accept': 'Agree',
       'pair.pending.reject': 'Reject',
       'pair.pending.expires': 'valid until {time}',
       'pair.pending.codeRequired': 'Enter their pairing code',
@@ -637,11 +733,44 @@ window.__ModuleLoader__.load({
       'pair.request.otherCode': 'Their pairing code',
       'pair.request.otherCode.placeholder': '6-digit pairing code',
       'pair.request.codeRequired': 'Enter their pairing code',
-      'pair.request.accept': 'Pair',
+      'pair.request.accept': 'Agree',
       'pair.request.reject': 'Reject',
+      'pair.request.dial': 'Pair',
+      'pair.request.cancel': 'Cancel',
+      'pair.request.close': 'Close',
+      'pair.request.code': 'Pairing code',
+      'pair.request.waiting': 'Waiting for the other device to agree…',
+      'pair.request.acceptedWaiting': 'Agreed — waiting for the other device to enter the pairing code',
+      'pair.request.acceptedHint': 'The other device agreed — enter its pairing code',
+      'pair.request.legacy': 'The other device is on an older version; use QR or manual pairing instead',
+      'pair.request.expired': 'The invite has expired',
+      'pair.request.peerRejected': 'The other device rejected the pairing invite',
       'pair.request.failed': 'Pairing failed; you can retry',
       'pair.request.expires': 'valid until {time}',
       'pair.request.more': '{count} more pairing requests',
+      'pair.fail.no-code-open': 'The other device has no open pairing code yet; ask them to tap Agree',
+      'pair.fail.code-mismatch': 'The pairing code is incorrect',
+      'pair.fail.code-expired': 'The pairing code expired; ask the other device to refresh it',
+      'pair.fail.code-burned': 'The pairing code was invalidated; ask the other device to generate a new one',
+      'pair.fail.blocked': 'This device has been blocked by the other device',
+      'pair.fail.timeout': 'Connection timed out',
+      'pair.fail.unreachable': 'Could not reach the other device',
+      'pair.fail.not-accepted': 'The other device has not agreed yet; wait for it to accept before entering the code',
+      'pair.fail.invite-missing': 'The invite is missing or expired',
+      'pair.fail.code-required': 'Enter the pairing code',
+      'pair.fail.undelivered': 'The invite could not be delivered; try again',
+      'pair.fail.no-endpoint': 'The invite has no reachable LAN address',
+      'pair.fail.lan-off': 'The LAN listener on this device is not running',
+      'pair.fail.outgoing': 'You cannot respond to your own outgoing invite',
+      'pair.fail.missing-signature': 'Identity verification failed',
+      'pair.fail.bad-signature': 'Identity verification failed',
+      'pair.fail.unknown': 'Pairing failed; please try again',
+      'pair.personal.title': 'Personal info',
+      'pair.personal.unavailable': 'Account unavailable',
+      'pair.personal.signedOut': 'Not signed in',
+      'pair.personal.failed': 'Could not load the account profile',
+      'pair.personal.userId': 'User ID',
+      'pair.personal.scan': 'Scan to add',
       'confirm.again': 'Click again to confirm',
       'confirm.cancel': 'Cancel',
       'global.refresh': 'Refresh',
@@ -702,6 +831,7 @@ window.__ModuleLoader__.load({
       'group.empty': 'No shared groups yet',
       'admin.subtitle': '@ dispatch · native conversation · auto-discovery pairing',
       'admin.section.local': 'This device',
+      'admin.section.personal': 'Personal info',
       'admin.section.pair': 'Pairing',
       'admin.section.devices': 'Devices',
       'admin.section.groups': 'Groups',
@@ -875,6 +1005,15 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
 .pluribus-admin-itemhead { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .pluribus-admin-sections { display:flex; flex-direction:column; gap:16px; }
 .pluribus-name-input { max-width:280px; }
+/* ---- personal info card + pairing card extras ---- */
+.pluribus-personal { display:flex; align-items:center; gap:10px; }
+.pluribus-personal-avatar { width:36px; height:36px; font-size:15px; object-fit:cover; }
+.pluribus-personal-text { min-width:0; display:flex; flex-direction:column; gap:2px; }
+.pluribus-personal-name { font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pluribus-pair-cardcode { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.pluribus-pair-waiting { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.pluribus-pair-shown-code { font-size:20px; letter-spacing:0.18em; padding:4px 10px; }
+.pluribus-paste-input { min-width:220px; }
 /* ---- pairing QR code ---- */
 .pluribus-pair-qr { display:flex; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-top:6px; }
 .pluribus-pair-qrcode { flex:none; border-radius:var(--dsw-radius-md); border:0.5px solid var(--dsw-alias-border-l1); background:#fff; }
@@ -888,7 +1027,10 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       if (!conn?.rpc?.call) return Promise.reject(new Error('connection rpc unavailable'))
       return conn.rpc.call('/api', 'pluribus', { method, payload }, signal).then((result) => {
         if (result && result.ok === true) {
-          if (method === 'events.poll') noteBoundSessions(result.value)
+          if (method === 'events.poll') {
+            noteBoundSessions(result.value)
+            noteMentionCache(result.value)
+          }
           return result.value
         }
         const message = result?.error?.message || 'pluribus call failed'
@@ -915,6 +1057,203 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       for (const [sessionId, binding] of Object.entries(bindings)) {
         if (sessionId && binding && binding.roomId) boundSessions.add(sessionId)
       }
+    }
+
+    // ---------------------------------------------------------------- @ trigger source cache
+    // Mirror of the last events.poll roster for the native @ trigger source
+    // (ctx.inputTriggers). Like boundSessions this is module-level state fed
+    // from call('events.poll'); malformed snapshots NEVER clear a good cache.
+    let mentionCache = { status: null, peers: [], groups: [] }
+    let mentionCacheSig = ''
+    let mentionLexiconNames = Object.freeze([])
+    let mentionWarmInflight = false
+    let mentionWarmDone = false
+    let mentionCtx = null
+    const mentionLexiconListeners = new Set()
+
+    /** Pure ASCII mention-safe names only: scanTextRefs matches /[\w-]+/ (ASCII). */
+    const MENTION_ASCII_RE = /^[A-Za-z0-9_-]+$/
+
+    function mentionLexiconOf(status, peers, groups) {
+      const out = []
+      const seen = new Set()
+      const add = (value) => {
+        if (typeof value !== 'string') return
+        const name = value.trim()
+        if (!name || seen.has(name) || !MENTION_ASCII_RE.test(name)) return
+        seen.add(name)
+        out.push(name)
+      }
+      const st = status && typeof status === 'object' ? status : {}
+      add(st.deviceName)
+      add(st.deviceId)
+      for (const p of Array.isArray(peers) ? peers : []) {
+        if (!p || typeof p !== 'object') continue
+        add(p.name)
+        add(p.deviceId)
+      }
+      for (const g of Array.isArray(groups) ? groups : []) {
+        if (!g || typeof g !== 'object') continue
+        add(g.name)
+      }
+      return Object.freeze(out)
+    }
+
+    function mentionLexicon() {
+      return mentionLexiconNames
+    }
+
+    function subscribeMentionLexicon(_session, listener) {
+      if (typeof listener !== 'function') return () => {}
+      mentionLexiconListeners.add(listener)
+      return () => { mentionLexiconListeners.delete(listener) }
+    }
+
+    function notifyMentionLexicon() {
+      for (const fn of [...mentionLexiconListeners]) {
+        try { fn() } catch { /* a listener must never break the cache update */ }
+      }
+    }
+
+    /**
+     * Feed one events.poll snapshot into the module-level mention cache.
+     * Per-field tolerance: a missing/non-array peers/groups or non-object
+     * status keeps the previous value; malformed entries are dropped/sanitized.
+     * Returns true when the cache actually changed (and listeners were notified).
+     */
+    function noteMentionCache(snapshot) {
+      const s = snapshot && typeof snapshot === 'object' ? snapshot : null
+      if (!s) return false
+      const hasPeers = Array.isArray(s.peers)
+      const hasGroups = Array.isArray(s.groups)
+      const hasStatus = Boolean(s.status && typeof s.status === 'object')
+      if (!hasPeers && !hasGroups && !hasStatus) return false
+      let status = mentionCache.status
+      if (hasStatus) {
+        const raw = s.status
+        const rawId = typeof raw.deviceId === 'string' ? raw.deviceId : ''
+        const rawName = typeof raw.deviceName === 'string' ? raw.deviceName : ''
+        // A status object whose identity fields are all malformed is treated as a
+        // malformed snapshot: keep the previous good status rather than wiping it.
+        if (rawId || rawName) status = { ...raw, deviceId: rawId, deviceName: rawName }
+      }
+      let peers = mentionCache.peers
+      if (hasPeers) {
+        const cleanPeers = s.peers
+          .filter(p => p && typeof p === 'object' && typeof p.deviceId === 'string' && p.deviceId.length > 0)
+          .map(p => ({ ...p, deviceId: p.deviceId, name: typeof p.name === 'string' && p.name ? p.name : p.deviceId }))
+        // A NON-EMPTY array with zero usable entries is a malformed snapshot (keep
+        // the good cache); a genuinely empty array means "no peers".
+        if (cleanPeers.length > 0 || s.peers.length === 0) peers = cleanPeers
+      }
+      let groups = mentionCache.groups
+      if (hasGroups) {
+        const cleanGroups = s.groups
+          .filter(g => g && typeof g === 'object' && typeof g.id === 'string' && g.id.length > 0 && typeof g.name === 'string' && g.name.length > 0)
+          .map(g => ({
+            ...g,
+            id: g.id,
+            name: g.name,
+            memberDeviceIds: Array.isArray(g.memberDeviceIds) ? g.memberDeviceIds.filter(id => typeof id === 'string') : [],
+          }))
+        if (cleanGroups.length > 0 || s.groups.length === 0) groups = cleanGroups
+      }
+      const nextLex = mentionLexiconOf(status, peers, groups)
+      const nextSig = JSON.stringify([status, peers, groups, nextLex])
+      if (nextSig === mentionCacheSig) return false
+      mentionCache = { status, peers, groups }
+      mentionCacheSig = nextSig
+      mentionLexiconNames = nextLex
+      notifyMentionLexicon()
+      return true
+    }
+
+    function __resetMentionCache() {
+      mentionCache = { status: null, peers: [], groups: [] }
+      mentionCacheSig = ''
+      mentionLexiconNames = Object.freeze([])
+      mentionWarmInflight = false
+      mentionWarmDone = false
+      mentionLexiconListeners.clear()
+    }
+
+    /** One @ menu row from a memberSections/flattenMembers item (token has no leading @). */
+    function mentionCandidate(item) {
+      const token = String(item?.token ?? item?.name ?? '')
+      let description = ''
+      if (item?.kind === 'all') description = '全体成员'
+      else if (item?.kind === 'group') description = `${Array.isArray(item.memberDeviceIds) ? item.memberDeviceIds.length : 0} 台设备`
+      else if (item?.kind === 'device') description = item.isSelf ? '本机' : (item.endpoint || (item.online === false ? '离线' : '在线'))
+      const value = JSON.stringify({
+        kind: item?.kind || '', token, label: token,
+        deviceId: item?.deviceId || '', id: item?.id || '',
+      })
+      return { name: token, label: token, description, value }
+    }
+
+    /**
+     * Native "@" InputTriggerSource: the same members/groups as the @ button,
+     * but as a real DSH reference chip (trigger source) + ASCII lexicon for
+     * plain-text decoration. Teams/mentions stay one vocabulary:
+     * memberSections tokens have no leading @; the chip's clipboardText/ref are
+     * the full "@name" mention token pluribus parseMentions reads.
+     */
+    const mentionSource = {
+      trigger: '@',
+      name: 'pluribus',
+      showGroupTitle: false,
+      async candidates(session, req) {
+        const query = typeof req?.query === 'string' ? req.query : ''
+        const signal = req?.signal
+        const aborted = () => Boolean(signal && signal.aborted)
+        if (aborted()) return []
+        if (!mentionCache.status) {
+          try {
+            const snap = await call(mentionCtx, 'events.poll', {})
+            if (aborted()) return []
+            noteMentionCache(snap)
+          } catch { return [] }
+        }
+        if (aborted()) return []
+        const sections = memberSections({ status: mentionCache.status, peers: mentionCache.peers, groups: mentionCache.groups, query })
+        return flattenMembers(sections).map(mentionCandidate)
+      },
+      onPick(pick) {
+        const candidate = pick?.candidate
+        let parsed = null
+        try {
+          parsed = typeof candidate?.value === 'string' && candidate.value ? JSON.parse(candidate.value) : null
+        } catch { parsed = null }
+        const rawToken = parsed && typeof parsed.token === 'string' && parsed.token
+          ? parsed.token
+          : (typeof candidate?.name === 'string' ? candidate.name : '')
+        const token = rawToken.replace(/^@+/, '')
+        if (!token) return undefined
+        const mention = `@${token}`
+        // No `appearance`: an undefined glyph makes ReferenceChip render the @ marker.
+        return { insert: { source: 'pluribus', ref: mention, label: token, clipboardText: mention } }
+      },
+      lexicon() {
+        return mentionLexiconNames
+      },
+      subscribeLexicon(_session, listener) {
+        return subscribeMentionLexicon(_session, listener)
+      },
+      warm() {
+        // Prewarm once per cache lifetime; fire-and-forget with a concurrency guard.
+        if (mentionCache.status || mentionWarmInflight || mentionWarmDone) return
+        mentionWarmInflight = true
+        mentionWarmDone = true
+        try {
+          Promise.resolve(call(mentionCtx, 'events.poll', {})).then((snap) => {
+            noteMentionCache(snap)
+          }).catch(() => {}).then(() => { mentionWarmInflight = false })
+        } catch { mentionWarmInflight = false }
+      },
+      codec: {
+        clipboardText: ref => String(ref ?? ''),
+        serialize: ref => Promise.resolve(String(ref ?? '')),
+      },
     }
 
     // ------------------------------------------------------------ pure helpers
@@ -991,6 +1330,9 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         groups: arr('groups'),
         discovered: arr('discovered'),
         pendingInvites: arr('pendingInvites'),
+        outgoingInvites: arr('outgoingInvites'),
+        pairFailure: s.pairFailure !== undefined ? s.pairFailure : (b.pairFailure !== undefined ? b.pairFailure : null),
+        lastPairRejection: s.lastPairRejection !== undefined ? s.lastPairRejection : (b.lastPairRejection !== undefined ? b.lastPairRejection : null),
         blocked: arr('blocked'),
         reads: s.reads && typeof s.reads === 'object' ? s.reads : (b.reads && typeof b.reads === 'object' ? b.reads : {}),
       }
@@ -1229,6 +1571,338 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         }
       } catch { /* fall through to manual */ }
       return { ok: false, via: 'manual', text }
+    }
+
+    // ---------------------------------------------------------------- pairing card state / pin / refresh
+
+    /** Auto-rotation period of the per-device pairing code (matches PAIR_CODE_TTL_MS on the Host). */
+    const PAIR_REFRESH_MS = 10 * 60 * 1000
+
+    /**
+     * ONE global pin flag for the whole app: the pairing code is a single
+     * per-device identity (one Host code shared by every session/page), so
+     * "pinned" is intentionally cross-session / cross-page and survives
+     * navigation — it is never persisted to state.json and never cleared by
+     * unmounting the management page. Not pinned: entering the page asks the
+     * Host for a fresh code (`lan.pairCode {}`); pinned: entering does not.
+     * While the page stays mounted the 10-minute rotation interval runs in
+     * both modes (the Host still keeps a code held by a live incoming invite).
+     */
+    const pairCardStore = {
+      pinned: false,
+      // Last `lan.pairCode` result seen anywhere. Kept module-level so a pinned
+      // page re-entry can show the same code the Host kept without calling
+      // lan.pairCode again; never persisted to state.json.
+      lastInfo: null,
+      listeners: new Set(),
+      infoListeners: new Set(),
+      isPinned() { return this.pinned },
+      info() { return this.lastInfo },
+      setInfo(value) {
+        this.lastInfo = value && typeof value === 'object' ? value : null
+        return this.lastInfo
+      },
+      /** Subscribe to `lastInfo` changes (the pinned page-less rotator publishes here). */
+      subscribeInfo(fn) {
+        if (typeof fn !== 'function') return () => {}
+        this.infoListeners.add(fn)
+        return () => { this.infoListeners.delete(fn) }
+      },
+      emitInfo() {
+        for (const fn of [...this.infoListeners]) { try { fn(this.lastInfo) } catch { /* ignore */ } }
+      },
+      set(value) {
+        const next = Boolean(value)
+        if (next === this.pinned) return this.pinned
+        this.pinned = next
+        for (const fn of [...this.listeners]) { try { fn(next) } catch { /* ignore */ } }
+        return this.pinned
+      },
+      toggle() { return this.set(!this.pinned) },
+      subscribe(fn) {
+        if (typeof fn !== 'function') return () => {}
+        this.listeners.add(fn)
+        return () => { this.listeners.delete(fn) }
+      },
+      reset() { this.lastInfo = null; try { pairPinnedRotator.stop() } catch { /* ignore */ } return this.set(false) },
+    }
+
+    /**
+     * Pinned-only rotator that keeps running while the user is on OTHER pages
+     * (spec 11.1: a pinned card stays available elsewhere but still refreshes by
+     * time). The management page's own refresher owns the interval while it is
+     * mounted; on unmount of a pinned page this module-level timer takes over and
+     * calls `lan.pairCode {}` (no force → the Host still keeps a code held by a
+     * live incoming invite). Unpinning stops it.
+     */
+    const pairPinnedRotator = {
+      timer: null,
+      ctx: null,
+      startedAt: 0,
+      start(ctx, opts = {}) {
+        this.ctx = ctx || this.ctx
+        if (this.timer !== null || !this.ctx) return false
+        const setI = typeof opts.setIntervalFn === 'function' ? opts.setIntervalFn : setInterval
+        this.timer = setI(() => {
+          try {
+            Promise.resolve(call(this.ctx, 'lan.pairCode', {})).then((r) => {
+              if (r && typeof r === 'object') {
+                pairCardStore.setInfo(r)
+                pairCardStore.emitInfo()
+              }
+            }).catch(() => {})
+          } catch { /* ignore */ }
+        }, PAIR_REFRESH_MS)
+        // Node test runner only: never keep the process alive for the page-less
+        // rotator (browser timer ids are numbers and have no unref).
+        try { this.timer?.unref?.() } catch { /* ignore */ }
+        return true
+      },
+      stop() {
+        if (this.timer !== null) { try { clearInterval(this.timer) } catch { /* ignore */ } this.timer = null }
+      },
+      running() { return this.timer !== null },
+    }
+
+    /** Incoming invites that are still live (pending OR accepted-but-not-yet-paired). */
+    function liveIncomingInvites(list, nowMs) {
+      const now = Number.isFinite(nowMs) ? nowMs : Date.now()
+      return (Array.isArray(list) ? list : []).filter(i => i && i.inviteId
+        && (i.status === 'pending' || i.status === 'accepted')
+        && (!i.expiresAt || Number(i.expiresAt) > now))
+    }
+
+    function hasLiveIncoming(list, nowMs) {
+      return liveIncomingInvites(list, nowMs).length > 0
+    }
+
+    /**
+     * Pure view model for the "my pairing info" card, driven by the poll
+     * `status.lanPairState` + the `lan.pairCode` result `pairInfo`.
+     * States are deliberately distinct: open / expired / burned / none.
+     */
+    function pairCardView({ status, pairInfo, hasIncoming, pinned, nowMs } = {}) {
+      const info = pairInfo && typeof pairInfo === 'object' ? pairInfo : null
+      const now = Number.isFinite(nowMs) ? nowMs : Date.now()
+      let state = status?.lanPairState || info?.state || 'none'
+      if (!['open', 'expired', 'burned', 'none'].includes(state)) state = 'none'
+      let code = state === 'open' ? String(info?.code || '') : ''
+      // Clock check: a code past its expiresAt is expired even before the poll catches up.
+      if (state === 'open' && info?.expiresAt && Number(info.expiresAt) <= now) {
+        state = 'expired'
+        code = ''
+      }
+      return {
+        state,
+        code,
+        showCode: state === 'open' && Boolean(code),
+        showExpired: state === 'expired',
+        showBurned: state === 'burned',
+        showNone: state === 'none',
+        showGenerate: state === 'none' || state === 'expired' || state === 'burned',
+        uri: state === 'open' ? String(info?.uri || '') : '',
+        pluribusUri: state === 'open' ? String(info?.pluribusUri || '') : '',
+        endpoints: state === 'open' && Array.isArray(info?.endpoints) ? info.endpoints : [],
+        expiresAt: state === 'open' ? Number(info?.expiresAt) || 0 : 0,
+        pinned: Boolean(pinned),
+        hasIncoming: Boolean(hasIncoming),
+        canRotate: !hasIncoming,
+      }
+    }
+
+    /**
+     * Deterministic pairing-card refresher used by PluribusPanel (exported so
+     * tests drive it without waiting 10 real minutes):
+     *   start(): not pinned and no live incoming invite → ONE `lan.pairCode {}`;
+     *            then a PAIR_REFRESH_MS interval (runs pinned or not).
+     *   tick():  skip while a live incoming invite exists, else `lan.pairCode {}`.
+     *   refresh(): manual 「刷新」 → always `lan.pairCode {force:true}`.
+     *   stop(): clears the interval (unmount).
+     */
+    function createPairRefresher({ call: invoke, getState, setIntervalFn, clearIntervalFn, getPinned, onInfo, onError } = {}) {
+      let timer = null
+      let started = false
+      let running = false
+      const incomingNow = () => hasLiveIncoming(getState?.()?.pendingInvites)
+      const rotate = async (force) => {
+        if (running) return undefined
+        running = true
+        try {
+          const r = await invoke('lan.pairCode', force ? { force: true } : {})
+          if (typeof onInfo === 'function') onInfo(r)
+          return r
+        } catch (e) {
+          if (typeof onError === 'function') onError(e)
+          return undefined
+        } finally { running = false }
+      }
+      const tick = async () => {
+        if (incomingNow()) return undefined
+        return rotate(false)
+      }
+      const start = async () => {
+        if (started) return
+        started = true
+        if (!getPinned?.() && !incomingNow()) await rotate(false)
+        const setI = setIntervalFn || setInterval
+        timer = setI(() => { tick() }, PAIR_REFRESH_MS)
+      }
+      const stop = () => {
+        started = false
+        if (timer !== null && timer !== undefined) {
+          (clearIntervalFn || clearInterval)(timer)
+          timer = null
+        }
+      }
+      return { start, stop, tick, rotate, refresh: () => rotate(true), incomingNow }
+    }
+
+    // ---------------------------------------------------------------- pairing URI parser (inlined)
+
+    /**
+     * Inline equivalent of src/shared/protocol.js parsePairUri (client.js cannot
+     * import ESM): accepts `pluribus://pair?host=…&port=…&code=…&deviceId=…`,
+     * bare `?host=…&port=…`, loose `…?host=…&port=…`, and absolute
+     * `http(s)://host:port/pair?…` links. No URL/URLSearchParams (vm-safe).
+     */
+    function decodePairParam(value) {
+      const raw = String(value ?? '').replace(/\+/g, ' ')
+      try { return decodeURIComponent(raw) } catch { return raw }
+    }
+
+    function parsePairQuery(query) {
+      const params = {}
+      const sep = String.fromCharCode(38)
+      for (const part of String(query || '').replace(/^\?/, '').split(sep)) {
+        if (!part) continue
+        const eq = part.indexOf('=')
+        const key = decodePairParam(eq >= 0 ? part.slice(0, eq) : part)
+        const value = decodePairParam(eq >= 0 ? part.slice(eq + 1) : '')
+        if (key && !(key in params)) params[key] = value
+      }
+      return params
+    }
+
+    function pairParamsResult(params, hostFallback, portFallback) {
+      const host = String(params.host ?? '').trim() || String(hostFallback ?? '').trim()
+      const portText = params.port !== undefined ? String(params.port).trim() : String(portFallback ?? '').trim()
+      if (!host || !/^\d+$/.test(portText)) return null
+      const port = Number(portText)
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+      return {
+        host,
+        port,
+        code: String(params.code ?? '').trim(),
+        deviceId: String(params.deviceId ?? '').trim(),
+      }
+    }
+
+    function parsePairUri(uri) {
+      const raw = String(uri ?? '').trim()
+      if (!raw) return null
+      if (/^https?:\/\//i.test(raw)) {
+        // scheme://authority/path?query
+        const m = /^https?:\/\/([^/?#]*)([^?#]*)(?:\?([^#]*))?/i.exec(raw)
+        if (!m) return null
+        const pathname = m[2] || '/'
+        if (pathname !== '/pair' && pathname !== '/pair/') return null
+        const authority = m[1] || ''
+        if (!authority || authority.includes('@')) return null
+        let host = authority
+        let port = ''
+        if (authority.startsWith('[')) {
+          const close = authority.indexOf(']')
+          if (close < 0) return null
+          host = authority.slice(0, close + 1)
+          port = authority.slice(close + 1).replace(/^:/, '')
+        } else {
+          const colon = authority.lastIndexOf(':')
+          if (colon >= 0) { host = authority.slice(0, colon); port = authority.slice(colon + 1) }
+        }
+        return pairParamsResult(parsePairQuery(m[3] || ''), host, port)
+      }
+      let query = ''
+      if (raw.startsWith('pluribus://pair')) query = raw.slice('pluribus://pair'.length).replace(/^\?/, '')
+      else if (raw.startsWith('?')) query = raw.slice(1)
+      else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) return null
+      else if (raw.includes('host=') && raw.includes('port=')) query = raw.replace(/^.*?\?/, '')
+      else return null
+      return pairParamsResult(parsePairQuery(query))
+    }
+
+    // ---------------------------------------------------------------- personal info (account remote)
+
+    /** Resolve the account Remote service lazily; missing service → null (never throws). */
+    function resolveAccountService(ctx) {
+      try {
+        const remoteName = 'remote'
+        const remote = ctx?.remote ?? (typeof ctx?.get === 'function' ? ctx.get(remoteName) : undefined)
+        const fromRemote = remote && typeof remote === 'object' ? remote.account : undefined
+        if (fromRemote && typeof fromRemote.getState === 'function') return fromRemote
+        if (typeof ctx?.get === 'function') {
+          for (const name of [remoteName + '.account', 'account']) {
+            try {
+              const svc = ctx.get(name)
+              if (svc && typeof svc.getState === 'function') return svc
+            } catch { /* next */ }
+          }
+        }
+        const direct = ctx?.account
+        if (direct && typeof direct.getState === 'function') return direct
+      } catch { /* unavailable */ }
+      return null
+    }
+
+    /** Account client identity for getProfile (version / active locale / UTC offset in seconds). */
+    function accountClientMetadata(locale, version) {
+      const ver = (typeof version === 'string' && version) ? version
+        : (typeof process !== 'undefined' && process?.env?.DSH_CLIENT_VERSION) || 'unknown'
+      return {
+        version: ver,
+        locale: typeof locale === 'string' && locale ? locale : 'zh',
+        timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
+      }
+    }
+
+    function activeLocaleOf(ctx) {
+      try {
+        const snap = ctx?.locale?.getSnapshot?.()
+        if (snap && typeof snap.active === 'string') return snap.active
+        if (typeof ctx?.locale?.active === 'string') return ctx.locale.active
+      } catch { /* default */ }
+      return 'zh'
+    }
+
+    /** RemoteResult<T> | T → { ok, value }. */
+    function unwrapRemoteResult(result) {
+      if (result && typeof result === 'object' && typeof result.ok === 'boolean' && ('value' in result || 'error' in result)) {
+        return result.ok ? { ok: true, value: result.value } : { ok: false, value: undefined }
+      }
+      return { ok: true, value: result }
+    }
+
+    /**
+     * Read the signed-in account profile without writing anything anywhere:
+     * getState → signed-out / credential-stored → getProfile(clientMetadata) →
+     * ready / failed. Missing service or thrown calls degrade to a state label.
+     * Account data is never sent to core/relay or persisted to state.json.
+     */
+    async function loadPersonalProfile(account, locale, version) {
+      if (!account || typeof account.getState !== 'function') return { state: 'unavailable' }
+      let rawState
+      try { rawState = await account.getState() } catch { return { state: 'unavailable' } }
+      const st = unwrapRemoteResult(rawState)
+      if (!st.ok) return { state: 'unavailable' }
+      const view = st.value
+      if (!view || view.status !== 'credential-stored') return { state: 'signed-out' }
+      if (typeof account.getProfile !== 'function') return { state: 'failed' }
+      let rawProfile
+      try { rawProfile = await account.getProfile(accountClientMetadata(locale, version)) } catch { return { state: 'failed' } }
+      const pr = unwrapRemoteResult(rawProfile)
+      if (!pr.ok || !pr.value) return { state: 'failed' }
+      const outcome = pr.value
+      if (outcome.status !== 'ready' || !outcome.value) return { state: 'failed' }
+      return { state: 'ready', profile: outcome.value }
     }
 
     // ----- source header helper (conversation.chat.user.before)
@@ -1717,16 +2391,105 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       )
     }
 
-    /** shell.overlay — global pairing request dialog (root scope, any page). */
+    // ---------------------------------------------------------------- pairing helpers
+
+    /**
+     * Map a pair failure reason to a localized message (zh + en dictionaries).
+     * `fallback` is the backend `error` string; a non-generic backend message is
+     * preferred, else the mapped text, else `pair.fail.unknown`.
+     */
+    function pairFailureText(t, reason, fallback) {
+      const r = String(reason || '')
+      const mapped = r ? t(`pair.fail.${r}`) : ''
+      const key = `pair.fail.${r}`
+      const known = r && mapped && mapped !== key
+      const fb = typeof fallback === 'string' ? fallback.trim() : ''
+      // A non-generic backend message (core.pairFailureMessage returns Chinese
+      // text, or a specific English detail) wins; a bare reason / generic English
+      // transport text ("pairing failed", "pair accept not delivered") loses to
+      // the localized mapping.
+      const hasCjk = /[\u3400-\u9fff]/.test(fb)
+      // The Host's own known-reason text is the zh dictionary copy of the same key;
+      // in an English UI that must not override the mapped en text.
+      const isDictionaryEcho = known && fb === zh[key]
+      const generic = !fb || fb === r || fb === 'pluribus call failed' || /^pairing failed/i.test(fb) || !hasCjk || isDictionaryEcho
+      if (known && generic) return mapped
+      if (fb) return fb
+      return known ? mapped : t('pair.fail.unknown')
+    }
+
+    /** Backend `{ok:false, reason, error}` → localized message. */
+    function pairFailureTextOf(t, res) {
+      return pairFailureText(t, res?.reason, res?.error)
+    }
+
+    /** The outgoing invite currently shown by the overlay (or the panel): newest first. */
+    function outgoingInviteOf(state, dismissed) {
+      const list = Array.isArray(state?.outgoingInvites) ? state.outgoingInvites : []
+      const skip = Array.isArray(dismissed) ? dismissed : []
+      return list.find(i => i && i.inviteId && !skip.includes(i.inviteId)) || null
+    }
+
+    /** The incoming invite currently shown by the overlay (or the panel). */
+    function incomingInviteOf(state, dismissed) {
+      const list = Array.isArray(state?.pendingInvites) ? state.pendingInvites : []
+      const skip = Array.isArray(dismissed) ? dismissed : []
+      return list.find(i => i && i.inviteId && !skip.includes(i.inviteId)) || null
+    }
+
+    /**
+     * Pure view model for one invite in the overlay:
+     *   mode: 'incoming' (invitee) | 'outgoing' (inviter)
+     *   status: 'pending' | 'accepted'
+     *   showCode: invitee side shows the code ONLY after accept (or when the
+     *             poll snapshot already says accepted)
+     *   canTypeCode: inviter side types the code; only once accepted
+     *   canSubmit: accepted && !legacy && has a non-empty code
+     */
+    function pairCardState(invite, opts = {}) {
+      const kind = opts.kind === 'outgoing' ? 'outgoing' : 'incoming'
+      const i = invite && typeof invite === 'object' ? invite : {}
+      const accepted = i.status === 'accepted'
+      const legacy = i.legacy === true
+      const code = typeof i.code === 'string' ? i.code : ''
+      const typed = typeof opts.code === 'string' ? opts.code.trim() : ''
+      const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now()
+      const expiresAt = Number(i.expiresAt) || 0
+      const expired = Boolean(expiresAt && expiresAt <= nowMs)
+      const name = kind === 'outgoing'
+        ? (i.to?.name || i.to?.deviceId || '')
+        : (i.from?.name || i.from?.deviceId || '')
+      return {
+        kind, accepted, legacy, expired, code, typed,
+        name,
+        showCode: kind === 'incoming' && accepted && Boolean(code),
+        canTypeCode: kind === 'outgoing' && accepted,
+        canSubmit: kind === 'outgoing' && accepted && typed.length > 0,
+        waitingText: kind === 'incoming' ? 'pair.request.acceptedWaiting' : 'pair.request.waiting',
+      }
+    }
+
+    /** shell.overlay — global pairing request dialog (root scope, any page). Two modes:
+     *  - INCOMING invite (we are invited): show inviter, 同意 / 拒绝 only. 同意 →
+     *    pair.respond {inviteId, accept:true} → show the returned code and wait for
+     *    the inviter to type it (never dismiss on success).
+     *  - OUTGOING invite (we invited): open immediately after pair.invite, wait for
+     *    accept (code input disabled), then type the peer's code → pair.dial.
+     *  If both exist, incoming wins. */
     function PairRequestOverlay(props) {
       const { t, ctx } = props
-      const [state, setState] = useState({ pendingInvites: [] })
+      const [state, setState] = useState({ pendingInvites: [], outgoingInvites: [], lastPairRejection: null })
       const [dismissed, setDismissed] = useState([])
+      const [dismissedOut, setDismissedOut] = useState([])
       const [code, setCode] = useState('')
-      const [localCode, setLocalCode] = useState('')
       const [error, setError] = useState('')
       const [busy, setBusy] = useState(false)
+      const [notice, setNotice] = useState('')
+      const [nowMs, setNowMs] = useState(() => Date.now())
       const currentRef = useRef(null)
+      const modeRef = useRef('incoming')
+      const rejectionSeenRef = useRef('')
+      const prevOutRef = useRef([])
 
       const load = useCallback(async () => {
         try {
@@ -1747,87 +2510,248 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         return () => { alive = false; clearTimeout(timer) }
       }, [load])
 
+      // 1s local clock for expiry checks (no network).
+      useEffect(() => {
+        const timer = setInterval(() => setNowMs(Date.now()), 1000)
+        return () => clearInterval(timer)
+      }, [])
+
       const invites = Array.isArray(state.pendingInvites) ? state.pendingInvites : []
-      const invite = invites.find(i => i && i.inviteId && !dismissed.includes(i.inviteId)) || null
+      const outgoing = Array.isArray(state.outgoingInvites) ? state.outgoingInvites : []
+      const liveIncoming = incomingInviteOf(state, dismissed)
+      const liveOutgoing = outgoingInviteOf(state, dismissedOut)
+      // Incoming first (spec: both → prefer incoming).
+      const mode = liveIncoming ? 'incoming' : (liveOutgoing ? 'outgoing' : '')
+      const invite = mode === 'incoming' ? liveIncoming : liveOutgoing
       const inviteId = invite?.inviteId || ''
       currentRef.current = invite
+      modeRef.current = mode || 'incoming'
 
-      const genLocalCode = useCallback(async () => {
-        try {
-          const r = await call(ctx, 'lan.pairCode', {})
-          setLocalCode(String(r?.code || ''))
-          setError('')
-        } catch (e) { setError(e?.message || String(e)) }
-      }, [ctx])
-
-      // New invite shown → reset the form and generate our own one-time code.
+      // New invite shown → reset the typed code and any error.
       useEffect(() => {
         if (!inviteId) return
         setCode('')
         setError('')
-        let alive = true
-        call(ctx, 'lan.pairCode', {}).then(r => { if (alive) setLocalCode(String(r?.code || '')) }).catch(() => { if (alive) setLocalCode('') })
-        return () => { alive = false }
-      }, [inviteId, ctx])
+      }, [inviteId])
 
-      const respond = useCallback(async (accept) => {
+      // Expiry: an invite shown past expiresAt gets a notice and is dismissed.
+      const expiredNow = Boolean(invite && invite.expiresAt && Number(invite.expiresAt) <= nowMs)
+      useEffect(() => {
+        if (!invite || !inviteId || !expiredNow) return
+        const id = inviteId
+        if (mode === 'incoming') {
+          setDismissed(prev => (prev.includes(id) ? prev : [...prev, id]))
+          setState(prev => ({ ...prev, pendingInvites: (prev.pendingInvites || []).filter(x => x && x.inviteId !== id) }))
+        } else {
+          setDismissedOut(prev => (prev.includes(id) ? prev : [...prev, id]))
+          setState(prev => ({ ...prev, outgoingInvites: (prev.outgoingInvites || []).filter(x => x && x.inviteId !== id) }))
+        }
+        setNotice(t('pair.request.expired'))
+      }, [expiredNow, inviteId, invite, mode, t])
+
+      // Peer rejected our outgoing invite: it disappears from outgoingInvites and
+      // lastPairRejection names it → close with a notice. Only when we had actually
+      // seen that outgoing invite (a stale rejection from an old session must not
+      // pop a notice on every mount).
+      useEffect(() => {
+        const rej = state.lastPairRejection
+        if (!rej || !rej.inviteId || rejectionSeenRef.current === rej.inviteId) return
+        if (!prevOutRef.current.includes(rej.inviteId)) return
+        rejectionSeenRef.current = rej.inviteId
+        setDismissedOut(prev => (prev.includes(rej.inviteId) ? prev : [...prev, rej.inviteId]))
+        setNotice(t('pair.request.peerRejected'))
+        setError('')
+      }, [state.lastPairRejection, t])
+
+      // An outgoing invite that vanished while we were showing it (and was not
+      // rejected — e.g. paired elsewhere / cancelled) closes quietly.
+      useEffect(() => {
+        const ids = new Set(outgoing.map(i => i && i.inviteId).filter(Boolean))
+        const prevIds = prevOutRef.current
+        prevOutRef.current = [...ids]
+        if (!prevIds.length) return
+        const rej = state.lastPairRejection
+        if (rej && rej.inviteId && prevIds.includes(rej.inviteId) && !ids.has(rej.inviteId)) return
+        for (const id of prevIds) {
+          if (!ids.has(id)) setDismissedOut(prev => (prev.includes(id) ? prev : [...prev, id]))
+        }
+      }, [outgoing, state.lastPairRejection])
+
+      const dismissIncoming = useCallback((id) => {
+        setDismissed(prev => (prev.includes(id) ? prev : [...prev, id]))
+        setState(prev => ({ ...prev, pendingInvites: (prev.pendingInvites || []).filter(x => x && x.inviteId !== id) }))
+      }, [])
+      const dismissOutgoing = useCallback((id) => {
+        setDismissedOut(prev => (prev.includes(id) ? prev : [...prev, id]))
+        setState(prev => ({ ...prev, outgoingInvites: (prev.outgoingInvites || []).filter(x => x && x.inviteId !== id) }))
+      }, [])
+
+      /** INVITED side: 同意 → pair.respond {inviteId, accept:true}; never sends a code,
+       *  never dismisses on success — the dialog switches to the waiting view showing
+       *  the code the Host returned (also merged into state so a poll can't hide it). */
+      const accept = useCallback(async () => {
         const inv = currentRef.current
-        if (!inv || busy) return
-        if (accept && !code.trim()) { setError(t('pair.request.codeRequired')); return }
+        if (!inv || busy || modeRef.current !== 'incoming') return
         setBusy(true)
+        setError('')
+        setNotice('')
         try {
-          const res = await call(ctx, 'pair.respond', { inviteId: inv.inviteId, code: accept ? code.trim() : '', accept: Boolean(accept) })
+          const res = await call(ctx, 'pair.respond', { inviteId: inv.inviteId, accept: true })
           if (res && res.ok === false) {
-            setError(res.error || t('pair.request.failed'))
+            setError(pairFailureText(t, res.reason, res.error))
             return
           }
-          setError('')
-          setDismissed(prev => (prev.includes(inv.inviteId) ? prev : [...prev, inv.inviteId]))
-          setState(prev => ({ ...prev, pendingInvites: (prev.pendingInvites || []).filter(x => x && x.inviteId !== inv.inviteId) }))
+          const codeShown = typeof res?.code === 'string' ? res.code : ''
+          setState(prev => ({
+            ...prev,
+            pendingInvites: (prev.pendingInvites || []).map(x => x && x.inviteId === inv.inviteId
+              ? { ...x, status: 'accepted', code: codeShown || x.code || '' }
+              : x),
+          }))
           await load()
         } catch (e) {
-          setError(e?.message || String(e))
+          setError(e?.message || t('pair.request.failed'))
         } finally { setBusy(false) }
-      }, [busy, code, ctx, load, t])
+      }, [busy, ctx, load, t])
 
-      if (!invite) return null
+      /** INVITED side: 拒绝 → pair.respond {inviteId, accept:false} then close; a newer
+       *  pending incoming invite behind it shows next. */
+      const reject = useCallback(async () => {
+        const inv = currentRef.current
+        if (!inv || busy || modeRef.current !== 'incoming') return
+        setBusy(true)
+        setError('')
+        try {
+          await call(ctx, 'pair.respond', { inviteId: inv.inviteId, accept: false })
+        } catch { /* local dismiss either way */ }
+        setBusy(false)
+        dismissIncoming(inv.inviteId)
+        setNotice('')
+      }, [busy, ctx, dismissIncoming])
 
+      /** INVITER side: 配对 → pair.dial {inviteId, code}; success closes, failure stays
+       *  open with the mapped reason. */
+      const dial = useCallback(async () => {
+        const inv = currentRef.current
+        if (!inv || busy || modeRef.current !== 'outgoing') return
+        const typed = String(code || '').trim()
+        if (!typed) { setError(t('pair.fail.code-required')); return }
+        setBusy(true)
+        setError('')
+        try {
+          const res = await call(ctx, 'pair.dial', { inviteId: inv.inviteId, code: typed })
+          if (res && res.ok === false) {
+            setError(pairFailureText(t, res.reason, res.error))
+            return
+          }
+          dismissOutgoing(inv.inviteId)
+          setNotice('')
+          await load()
+        } catch (e) {
+          setError(e?.message || t('pair.request.failed'))
+        } finally { setBusy(false) }
+      }, [busy, code, ctx, dismissOutgoing, load, t])
+
+      /** INVITER side: 取消 → pair.cancel {inviteId} then dismiss. */
+      const cancelOutgoing = useCallback(async () => {
+        const inv = currentRef.current
+        if (!inv || busy || modeRef.current !== 'outgoing') return
+        setBusy(true)
+        try { await call(ctx, 'pair.cancel', { inviteId: inv.inviteId }) } catch { /* local dismiss */ }
+        setBusy(false)
+        dismissOutgoing(inv.inviteId)
+        setNotice('')
+      }, [busy, ctx, dismissOutgoing])
+
+      const closeDialog = useCallback(() => {
+        if (!currentRef.current) { setNotice(''); return }
+        if (modeRef.current === 'incoming') dismissIncoming(currentRef.current.inviteId)
+        else dismissOutgoing(currentRef.current.inviteId)
+      }, [dismissIncoming, dismissOutgoing])
+
+      if (!invite) {
+        if (!notice) return null
+        // Keep the transient notice visible for a moment after the dialog closes
+        // (the overlay is the only mounted surface here; the management page also
+        // shows pairFailure/lastPairRejection).
+        return h('div', { className: 'pluribus-pair-backdrop' },
+          h('style', null, css),
+          h('div', { className: 'pluribus-pair-dialog', role: 'status', 'aria-label': t('pair.request.title') },
+            h('div', { className: 'pluribus-pair-title' }, t('pair.request.title')),
+            h('div', { className: 'pluribus-pair-error', role: 'alert' }, notice),
+            h('div', { className: 'pluribus-pair-actions' },
+              h('button', { type: 'button', className: 'pluribus-btn sm primary', onClick: () => setNotice('') }, t('pair.request.close')),
+            ),
+          ),
+        )
+      }
+
+      const model = pairCardState(invite, { kind: mode, code, nowMs })
       const from = invite.from || {}
-      const eps = inviteEndpoints(invite)
+      const to = invite.to || {}
+      const eps = mode === 'incoming' ? inviteEndpoints(invite) : []
+      const otherName = model.name || (mode === 'incoming' ? from.deviceId : to.deviceId) || '?'
+      const title = mode === 'incoming' ? t('pair.request.title') : t('pair.request.title')
+
+      const rows = []
+      rows.push(h('div', { key: 'title', className: 'pluribus-pair-title' }, title))
+      if (mode === 'incoming') {
+        rows.push(h('div', { key: 'from', className: 'pluribus-pair-from' },
+          h('div', { className: 'pluribus-pair-name' }, otherName),
+          from.platform ? h('div', { className: 'pluribus-muted' }, from.platform) : null,
+          eps.length ? h('div', { className: 'pluribus-muted' }, eps.join(' · ')) : null,
+          invite.expiresAt ? h('div', { className: 'pluribus-muted' }, t('pair.request.expires', { time: stampLabel(invite.expiresAt) })) : null,
+        ))
+      } else {
+        rows.push(h('div', { key: 'to', className: 'pluribus-pair-from' },
+          h('div', { className: 'pluribus-pair-name' }, otherName),
+          invite.expiresAt ? h('div', { className: 'pluribus-muted' }, t('pair.request.expires', { time: stampLabel(invite.expiresAt) })) : null,
+        ))
+        if (model.legacy) rows.push(h('div', { key: 'legacy', className: 'pluribus-muted', role: 'status' }, t('pair.request.legacy')))
+        rows.push(h('div', { key: 'status', className: 'pluribus-muted' },
+          model.accepted ? t('pair.request.acceptedHint') : t('pair.request.waiting')))
+      }
+
+      if (mode === 'incoming') {
+        if (model.showCode) {
+          rows.push(h('div', { key: 'waiting', className: 'pluribus-pair-waiting' },
+            h('div', { className: 'pluribus-muted' }, t('pair.request.acceptedWaiting')),
+            h('code', { className: 'pluribus-code pluribus-pair-code pluribus-pair-shown-code' }, model.code),
+            h('div', { className: 'pluribus-muted' }, otherName),
+          ))
+          rows.push(h('div', { key: 'actions', className: 'pluribus-pair-actions' },
+            h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: busy, onClick: closeDialog }, t('pair.request.close')),
+            h('button', { type: 'button', className: 'pluribus-btn sm', disabled: busy, onClick: reject }, t('pair.request.reject')),
+          ))
+        } else {
+          rows.push(h('div', { key: 'actions', className: 'pluribus-pair-actions' },
+            h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: busy, onClick: accept }, busy ? '…' : t('pair.request.accept')),
+            h('button', { type: 'button', className: 'pluribus-btn sm', disabled: busy, onClick: reject }, t('pair.request.reject')),
+          ))
+        }
+      } else {
+        // Inviter types the peer's code; only after the peer accepted.
+        rows.push(h('label', { key: 'code', className: 'pluribus-field' },
+          h('span', { className: 'pluribus-label' }, t('pair.request.code')),
+          h('input', {
+            className: 'pluribus-input pluribus-pair-code-input', value: code,
+            placeholder: t('pair.request.otherCode.placeholder'), 'aria-label': t('pair.request.code'),
+            disabled: !model.canTypeCode,
+            onChange: e => setCode(e.target.value),
+            onKeyDown: e => { if (e.key === 'Enter') dial() },
+          }),
+        ))
+        rows.push(h('div', { key: 'actions', className: 'pluribus-pair-actions' },
+          h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: busy || !model.canSubmit, onClick: dial }, busy ? '…' : t('pair.request.dial')),
+          h('button', { type: 'button', className: 'pluribus-btn sm', disabled: busy, onClick: cancelOutgoing }, t('pair.request.cancel')),
+        ))
+      }
+      if (error) rows.push(h('div', { key: 'error', className: 'pluribus-pair-error', role: 'alert' }, error))
+      if (notice) rows.push(h('div', { key: 'notice', className: 'pluribus-muted', role: 'status' }, notice))
+
       return h('div', { className: 'pluribus-pair-backdrop' },
         h('style', null, css),
-        h('div', { className: 'pluribus-pair-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('pair.request.title') },
-          h('div', { className: 'pluribus-pair-title' }, t('pair.request.title')),
-          h('div', { className: 'pluribus-pair-from' },
-            h('div', { className: 'pluribus-pair-name' }, from.name || from.deviceId || '?'),
-            from.platform ? h('div', { className: 'pluribus-muted' }, from.platform) : null,
-            eps.length ? h('div', { className: 'pluribus-muted' }, eps.join(' · ')) : null,
-            invite.expiresAt ? h('div', { className: 'pluribus-muted' }, t('pair.request.expires', { time: stampLabel(invite.expiresAt) })) : null,
-          ),
-          h('div', { className: 'pluribus-field' },
-            h('span', { className: 'pluribus-label' }, t('pair.request.localCode')),
-            h('div', { className: 'pluribus-pair-localcode' },
-              localCode ? h('code', { className: 'pluribus-code pluribus-pair-code' }, localCode) : h('span', { className: 'pluribus-muted' }, t('pair.request.localCode.hint')),
-              h('button', { type: 'button', className: 'pluribus-btn sm', onClick: genLocalCode }, t('pair.request.newCode')),
-            ),
-            h('div', { className: 'pluribus-muted' }, t('pair.request.localCode.hint')),
-          ),
-          h('label', { className: 'pluribus-field' },
-            h('span', { className: 'pluribus-label' }, t('pair.request.otherCode')),
-            h('input', {
-              className: 'pluribus-input pluribus-pair-code-input', value: code,
-              placeholder: t('pair.request.otherCode.placeholder'), 'aria-label': t('pair.request.otherCode'), autoFocus: true,
-              onChange: e => setCode(e.target.value),
-              onKeyDown: e => { if (e.key === 'Enter') respond(true) },
-            }),
-          ),
-          error ? h('div', { className: 'pluribus-pair-error', role: 'alert' }, error) : null,
-          h('div', { className: 'pluribus-pair-actions' },
-            h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: busy || !code.trim(), onClick: () => respond(true) }, busy ? '…' : t('pair.request.accept')),
-            h('button', { type: 'button', className: 'pluribus-btn sm', disabled: busy, onClick: () => respond(false) }, t('pair.request.reject')),
-          ),
-          invites.length > 1 ? h('div', { className: 'pluribus-muted' }, t('pair.request.more', { count: invites.length - 1 })) : null,
-        ),
+        h('div', { className: 'pluribus-pair-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('pair.request.title') }, rows),
       )
     }
 
@@ -1858,7 +2782,8 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       const { t, ctx } = props
       const [state, setState] = useState({
         status: null, rooms: [], peers: [], tasks: [], bindings: {}, groups: [],
-        discovered: [], pendingInvites: [], blocked: [], reads: {}, previews: {},
+        discovered: [], pendingInvites: [], outgoingInvites: [], pairFailure: null, lastPairRejection: null,
+        blocked: [], reads: {}, previews: {},
       })
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
@@ -1873,31 +2798,47 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       const [roomDrafts, setRoomDrafts] = useState({})
       const [newRoom, setNewRoom] = useState({ title: '', goal: '', members: [] })
       const [armed, setArmed] = useState({})
-      const [pairCode, setPairCode] = useState('')
-      // Everything the other device needs to pair: { code, uri, endpoints, expiresAt }.
-      // `uri` is a pluribus://pair?… link rendered as a QR code below.
+      // Everything the other device needs to pair: { code, state, uri, endpoints, expiresAt }.
+      // `uri` is an http://<host>:<port>/pair?... link rendered as a QR code below.
       const [pairInfo, setPairInfo] = useState(null)
+      const pairInfoRef = useRef(null)
+      const [pairPinned, setPairPinned] = useState(() => pairCardStore.isPinned())
       const [pairAddr, setPairAddr] = useState('')
       const [pairCodeInput, setPairCodeInput] = useState('')
+      const [pairPaste, setPairPaste] = useState('')
       const [inviteDrafts, setInviteDrafts] = useState({})
+      // Outgoing invite rows (inviter types the peer's code) + per-row error text.
+      const [outgoingDrafts, setOutgoingDrafts] = useState({})
+      // Personal info card (account remote): { state: 'loading'|'unavailable'|'signed-out'|'failed'|'ready', profile? }
+      const [personal, setPersonal] = useState({ state: 'loading' })
+      const [avatarFailed, setAvatarFailed] = useState(false)
+      const [pairFocus, setPairFocus] = useState(0)
+      const pairSectionRef = useRef(null)
       const [, bumpSeen] = useState(0)
       const seenRef = useRef({})
       const previewSeqRef = useRef({})
       const previewsRef = useRef({})
+      // Mirror of the latest merged snapshot, updated synchronously by load() so the
+      // pairing refresher's incoming-invite guard sees the poll result immediately.
+      const stateRef = useRef(state)
+      const firstLoadDoneRef = useRef(false)
+      const firstLoadWaitersRef = useRef([])
 
       const load = useCallback(async () => {
         try {
           const snap = await call(ctx, 'events.poll', {})
-          // discovery.list / pair.invites are the dedicated reads (contract); the
+          // discovery.list / pair.invites / pair.outgoing are the dedicated reads (contract); the
           // poll snapshot also carries them, so a missing RPC degrades gracefully.
           const extra = await Promise.all([
             call(ctx, 'discovery.list', {}).catch(() => null),
             call(ctx, 'pair.invites', {}).catch(() => null),
+            call(ctx, 'pair.outgoing', {}).catch(() => null),
           ])
           const merged = {
             ...snap,
             discovered: Array.isArray(extra[0]) ? extra[0] : snap.discovered,
             pendingInvites: Array.isArray(extra[1]) ? extra[1] : snap.pendingInvites,
+            outgoingInvites: Array.isArray(extra[2]) ? extra[2] : snap.outgoingInvites,
           }
           const next = applyPanelSnapshot(null, merged)
           seenRef.current = seedSeenFromReads(seenRef.current, next.rooms, snap.reads)
@@ -1913,7 +2854,21 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
             }).catch(() => { /* preview is optional; the room row still renders */ }))
           }
           if (jobs.length > 0) await Promise.all(jobs)
-          setState(prev => ({ ...applyPanelSnapshot(prev, merged), previews: { ...previewsRef.current } }))
+          // Reconcile the pairing card: if the poll reports the code is no longer
+          // open (burned / expired / none), drop a previously open pairInfo so a
+          // stale code is never shown.
+          const lanState = merged?.status?.lanPairState
+          const curInfo = pairInfoRef.current
+          if (curInfo && curInfo.state === 'open' && (lanState === 'burned' || lanState === 'expired' || lanState === 'none')) {
+            const cleared = { ...curInfo, state: lanState, code: '', uri: '', pluribusUri: '', expiresAt: 0 }
+            pairInfoRef.current = cleared
+            setPairInfo(cleared)
+          }
+          const nextState = { ...applyPanelSnapshot(stateRef.current, merged), previews: { ...previewsRef.current } }
+          stateRef.current = nextState
+          firstLoadDoneRef.current = true
+          for (const wake of firstLoadWaitersRef.current.splice(0)) { try { wake() } catch { /* ignore */ } }
+          setState(nextState)
           setError('')
         } catch (e) {
           setError(`${t('error')}: ${e?.message || e}`)
@@ -1939,6 +2894,105 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         setRefreshing(true)
         try { await load() } finally { setRefreshing(false) }
       }, [refreshing, load])
+
+      // ---- pin flag: one module-level store shared by every page/session; subscribe
+      // so a change from elsewhere re-renders this card.
+      useEffect(() => {
+        const off = pairCardStore.subscribe((value) => setPairPinned(Boolean(value)))
+        const offInfo = pairCardStore.subscribeInfo((info) => {
+          if (info && typeof info === 'object') {
+            pairInfoRef.current = info
+            setPairInfo(info)
+          }
+        })
+        setPairPinned(pairCardStore.isPinned())
+        // Coming back to the page: its own refresher owns the interval now.
+        pairPinnedRotator.stop()
+        return () => {
+          if (typeof off === 'function') off()
+          if (typeof offInfo === 'function') offInfo()
+        }
+      }, [])
+
+      // ---- pairing card auto-refresh (spec 11.1): entering the page rotates once
+      // when NOT pinned, then every 10 minutes while mounted (both modes), unless a
+      // live incoming invite is in progress; 刷新 always forces a new code.
+      const pairRefresherRef = useRef(null)
+      useEffect(() => {
+        if (typeof setInterval !== 'function') return undefined
+        let cancelled = false
+        const refresher = createPairRefresher({
+          call: (method, payload) => call(ctx, method, payload),
+          getState: () => stateRef.current,
+          getPinned: () => pairCardStore.isPinned(),
+          onInfo: (info) => {
+            if (info && typeof info === 'object') {
+              pairCardStore.setInfo(info)
+              pairInfoRef.current = info
+              setPairInfo(info)
+              if (['open', 'expired', 'burned', 'none'].includes(info.state)) {
+                // immediate card feedback; the next poll carries the Host truth
+                setState(prev => (prev.status ? { ...prev, status: { ...prev.status, lanPairState: info.state } } : prev))
+              }
+            }
+          },
+          onError: (e) => setError(`${t('error')}: ${e?.message || e}`),
+        })
+        pairRefresherRef.current = refresher
+        // Wait for the first events.poll so the incoming-invite guard sees the
+        // real pendingInvites list before the entry rotation decision is made.
+        const begin = () => {
+          if (cancelled) return
+          // Pinned re-entry: no lan.pairCode call; show the code the Host still
+          // holds from the last response seen by this client (if any).
+          if (pairCardStore.isPinned()) {
+            const cached = pairCardStore.info()
+            if (cached) { pairInfoRef.current = cached; setPairInfo(cached) }
+          }
+          refresher.start()
+        }
+        if (firstLoadDoneRef.current) begin()
+        else {
+          firstLoadWaitersRef.current.push(begin)
+          // safety: never hang the rotation forever if the first poll fails
+          setTimeout(() => { if (!firstLoadDoneRef.current) begin() }, 4000)
+        }
+        return () => {
+          cancelled = true
+          refresher.stop()
+          if (pairRefresherRef.current === refresher) pairRefresherRef.current = null
+          // 11.1: a PINNED code stays available on other pages and still rotates
+          // by time — hand the 10-minute interval over to the module-level
+          // rotator while the page is unmounted. Unpinned codes simply expire.
+          if (pairCardStore.isPinned()) {
+            pairPinnedRotator.start(ctx)
+            pairPinnedRotator.ctx = ctx
+          } else {
+            pairPinnedRotator.stop()
+          }
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [ctx])
+
+      // ---- personal info card: resolve the account remote lazily; a missing
+      // service never throws and never blocks the other sections.
+      useEffect(() => {
+        let alive = true
+        setAvatarFailed(false)
+        ;(async () => {
+          let account = null
+          try { account = resolveAccountService(ctx) } catch { account = null }
+          if (!account) { if (alive) setPersonal({ state: 'unavailable' }); return }
+          try {
+            const res = await loadPersonalProfile(account, activeLocaleOf(ctx))
+            if (!alive) return
+            setPersonal(res.state === 'ready' ? { state: 'ready', profile: res.profile || {} } : { state: res.state })
+          } catch {
+            if (alive) setPersonal({ state: 'unavailable' })
+          }
+        })()
+        return () => { alive = false }
+      }, [ctx])
 
       const status = state.status
       const selfId = status?.deviceId
@@ -2066,17 +3120,80 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         await setSetting({ commandWhitelist: list })
       }
       const inviteDiscovered = async (d) => {
-        const res = await run('invite:' + d.deviceId, 'pair.invite', { deviceId: d.deviceId })
-        if (res !== undefined) setNotice(t('pair.invite.sent', { name: d.name || d.deviceId }))
+        if (busy) return
+        setBusy('invite:' + d.deviceId)
+        setNotice('')
+        try {
+          const res = await call(ctx, 'pair.invite', { deviceId: d.deviceId })
+          setError('')
+          if (res && res.legacy === true) {
+            setNotice(t('pair.invite.legacy'))
+          } else {
+            setNotice(t('pair.invite.sent', { name: d.name || d.deviceId }))
+          }
+          await load()
+        } catch (e) {
+          const message = e?.message || String(e)
+          if (/not delivered|not discover/i.test(message)) {
+            setError(message)
+            setNotice(/not discover/i.test(message) ? t('pair.invite.notDiscovered') : t('pair.invite.undelivered'))
+          } else {
+            setError(message)
+            setNotice(t('pair.invite.failed'))
+          }
+        } finally { setBusy('') }
       }
+      /** 刷新 on the pairing card → always rotate (force:true) in both pin modes. */
       const genPairCode = async () => {
         if (busy) return
         setBusy('pair-code')
         try {
-          const r = await call(ctx, 'lan.pairCode', {})
-          setPairCode(String(r?.code || ''))
-          setPairInfo(r && r.uri ? r : null)
+          const r = await call(ctx, 'lan.pairCode', { force: true })
+          if (r && typeof r === 'object') {
+            pairCardStore.setInfo(r)
+            pairInfoRef.current = r
+            setPairInfo(r)
+            if (['open', 'expired', 'burned', 'none'].includes(r.state)) {
+              setState(prev => (prev.status ? { ...prev, status: { ...prev.status, lanPairState: r.state } } : prev))
+            }
+          }
           setError('')
+        } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
+        finally { setBusy('') }
+      }
+      /** Toggle the global pin flag (module-level, shared across pages/sessions). */
+      const togglePairPin = () => {
+        const next = pairCardStore.toggle()
+        // The mounted page's own refresher always owns the interval while the
+        // page is open; the module-level rotator only takes over after unmount.
+        pairPinnedRotator.stop()
+        setPairPinned(next)
+      }
+      const pairFailureNotice = async () => {
+        // After a failed manual pair, read the poll snapshot's pairFailure.
+        try {
+          const snap = await call(ctx, 'events.poll', {})
+          const failure = snap?.pairFailure
+          if (failure && typeof failure === 'object') {
+            return pairFailureText(t, failure.reason, failure.message)
+          }
+        } catch { /* ignore */ }
+        return ''
+      }
+      const runManualPair = async (host, port, code) => {
+        if (busy) return
+        setBusy('pair-manual')
+        setNotice('')
+        setError('')
+        try {
+          const res = await call(ctx, 'lan.pair', { host, port, code })
+          let failText = ''
+          if (res !== true) failText = (await pairFailureNotice()) || t('lan.pair.failed')
+          await load()
+          if (res === true) { setError(''); setNotice(t('lan.pair.ok')) } else {
+            setNotice('')
+            setError(failText)
+          }
         } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
         finally { setBusy('') }
       }
@@ -2086,35 +3203,83 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         const host = i > 0 ? raw.slice(0, i) : raw
         const port = i > 0 ? Number(raw.slice(i + 1)) : NaN
         if (!host || !Number.isFinite(port)) { setError(t('lan.pair.bad')); return }
-        if (busy) return
-        setBusy('pair-manual')
-        try {
-          const res = await call(ctx, 'lan.pair', { host, port, code: pairCodeInput.trim() })
-          if (res === true) { setError(''); setNotice(t('lan.pair.ok')) } else setError(t('lan.pair.failed'))
-          await load()
-        } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
-        finally { setBusy('') }
+        await runManualPair(host, port, pairCodeInput.trim())
       }
+      /** Paste a http://…/pair?... or pluribus://pair?... link → lan.pair {host, port, code}. */
+      const pairFromPaste = async () => {
+        const parsed = parsePairUri(pairPaste)
+        if (!parsed) { setError(t('pair.paste.invalid')); return }
+        await runManualPair(parsed.host, parsed.port, parsed.code || '')
+      }
+      /** INVITED side: 同意 → pair.respond {inviteId, accept:true} (no code sent, never dismiss). */
       const respondInvite = async (inviteId, accept) => {
         if (busy) return
-        const draft = inviteDrafts[inviteId] || {}
-        if (accept && !String(draft.code || '').trim()) {
-          setInviteDrafts(prev => ({ ...prev, [inviteId]: { ...draft, error: t('pair.pending.codeRequired') } }))
-          return
-        }
         setBusy('invite:' + inviteId)
         try {
-          const res = await call(ctx, 'pair.respond', { inviteId, code: accept ? String(draft.code || '').trim() : '', accept: Boolean(accept) })
+          const res = await call(ctx, 'pair.respond', { inviteId, accept: Boolean(accept) })
           if (res && res.ok === false) {
-            setInviteDrafts(prev => ({ ...prev, [inviteId]: { ...draft, error: res.error || t('pair.pending.failed') } }))
+            setInviteDrafts(prev => ({ ...prev, [inviteId]: { error: pairFailureText(t, res.reason, res.error) } }))
             return
           }
           setInviteDrafts(prev => { const n = { ...prev }; delete n[inviteId]; return n })
           setError('')
+          if (accept && res && typeof res.code === 'string') {
+            // Keep showing the returned code immediately (the next poll carries it too).
+            setState(prev => ({
+              ...prev,
+              pendingInvites: (prev.pendingInvites || []).map(x => x && x.inviteId === inviteId
+                ? { ...x, status: 'accepted', code: res.code }
+                : x),
+            }))
+          }
           await load()
         } catch (e) {
-          setInviteDrafts(prev => ({ ...prev, [inviteId]: { ...draft, error: e?.message || String(e) } }))
+          setInviteDrafts(prev => ({ ...prev, [inviteId]: { error: e?.message || String(e) } }))
         } finally { setBusy('') }
+      }
+      /** INVITER side: 配对 on an outgoing invite row → pair.dial {inviteId, code}. */
+      const dialOutgoing = async (inv) => {
+        if (busy || !inv?.inviteId) return
+        const draft = outgoingDrafts[inv.inviteId] || {}
+        const typed = String(draft.code || '').trim()
+        if (!typed) {
+          setOutgoingDrafts(prev => ({ ...prev, [inv.inviteId]: { ...draft, error: t('pair.fail.code-required') } }))
+          return
+        }
+        setBusy('dial:' + inv.inviteId)
+        try {
+          const res = await call(ctx, 'pair.dial', { inviteId: inv.inviteId, code: typed })
+          if (res && res.ok === false) {
+            setOutgoingDrafts(prev => ({ ...prev, [inv.inviteId]: { ...draft, error: pairFailureText(t, res.reason, res.error) } }))
+            return
+          }
+          setOutgoingDrafts(prev => { const n = { ...prev }; delete n[inv.inviteId]; return n })
+          setError('')
+          setNotice(t('pair.outgoing.ok'))
+          await load()
+        } catch (e) {
+          setOutgoingDrafts(prev => ({ ...prev, [inv.inviteId]: { ...draft, error: e?.message || String(e) } }))
+        } finally { setBusy('') }
+      }
+      /** INVITER side: 取消 → pair.cancel {inviteId}. */
+      const cancelOutgoing = async (inv) => {
+        if (busy || !inv?.inviteId) return
+        setBusy('cancel:' + inv.inviteId)
+        try {
+          await call(ctx, 'pair.cancel', { inviteId: inv.inviteId })
+          setOutgoingDrafts(prev => { const n = { ...prev }; delete n[inv.inviteId]; return n })
+          setError('')
+          await load()
+        } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
+        finally { setBusy('') }
+      }
+      /** Scroll the pairing card into view and focus its refresh button (「扫描添加」). */
+      const focusPairSection = () => {
+        try {
+          const el = pairSectionRef.current
+          if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        } catch { /* no DOM in tests */ }
+        setPairFocus(v => v + 1)
       }
       const removePeer = (deviceId) => run('peer:' + deviceId, 'peer.remove', { deviceId })
       const blockDevice = (deviceId) => run('peer-block:' + deviceId, 'peer.block', { deviceId })
@@ -2272,77 +3437,215 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         ),
       )
 
-      const renderPair = () => h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.pair') },
-        h('div', { className: 'pluribus-global-cardhead' }, h('div', { className: 'pluribus-global-cardtitle' }, t('admin.section.pair'))),
-
-        h('div', { className: 'pluribus-global-subhead' }, t('pair.discovered')),
-        (state.discovered || []).length === 0
-          ? h('div', { className: 'pluribus-global-empty' }, t('pair.discovered.empty'))
-          : (state.discovered || []).map(d => h('div', { key: d.deviceId, className: 'pluribus-admin-item' },
-            h('div', { className: 'pluribus-admin-itemhead' },
-              h('span', { className: 'pluribus-dot on' }),
-              h('span', { className: 'pluribus-global-devicename' }, d.name || d.deviceId),
-              d.platform ? h('span', { className: 'pluribus-tag' }, d.platform) : null,
-              h('span', { className: 'pluribus-muted' }, t('pair.lastSeen', { time: d.lastSeen ? stampLabel(d.lastSeen) : '—' })),
-              h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: Boolean(busy), onClick: () => inviteDiscovered(d) }, t('pair.invite')),
+      // ---- personal info card (spec 11.4): account profile from ctx.remote.account.
+      // Read-only: nothing here is persisted to state.json or sent to core/relay.
+      const renderPersonal = () => {
+        const profile = personal.profile || {}
+        const name = profile.name || profile.contact || ''
+        const userId = profile.id ? String(profile.id) : ''
+        const avatarUrl = typeof profile.avatarUrl === 'string' ? profile.avatarUrl : ''
+        const initial = (name || '?').trim().slice(0, 1).toUpperCase() || '?'
+        const body = []
+        if (personal.state === 'loading') {
+          body.push(h('div', { key: 'loading', className: 'pluribus-global-empty' }, t('loading')))
+        } else if (personal.state === 'unavailable') {
+          body.push(h('div', { key: 'unavailable', className: 'pluribus-global-empty' }, t('pair.personal.unavailable')))
+        } else if (personal.state === 'signed-out') {
+          body.push(h('div', { key: 'signedout', className: 'pluribus-global-empty' }, t('pair.personal.signedOut')))
+        } else if (personal.state === 'failed') {
+          body.push(h('div', { key: 'failed', className: 'pluribus-global-empty' }, t('pair.personal.failed')))
+        } else if (personal.state === 'ready') {
+          body.push(h('div', { key: 'identity', className: 'pluribus-personal' },
+            avatarUrl && !avatarFailed
+              ? h('img', {
+                className: 'pluribus-source-avatar pluribus-personal-avatar', src: avatarUrl, alt: name || t('pair.personal.title'),
+                referrerPolicy: 'no-referrer', onError: () => setAvatarFailed(true),
+              })
+              : h('span', { className: 'pluribus-source-avatar pluribus-personal-avatar', 'aria-hidden': 'true' }, initial),
+            h('div', { key: 'text', className: 'pluribus-personal-text' },
+              h('div', { className: 'pluribus-personal-name' }, name || t('pair.personal.signedOut')),
+              userId ? h('div', { className: 'pluribus-muted' }, `${t('pair.personal.userId')}: ${userId}`) : null,
             ),
-            h('div', { className: 'pluribus-muted' }, inviteEndpoints(d).join(' · ')),
-          )),
-
-        h('div', { className: 'pluribus-global-subhead' }, t('pair.myCode')),
-        h('div', { className: 'pluribus-admin-inline' },
-          h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy), onClick: genPairCode }, t('pair.myCode.generate')),
-          pairCode ? h('code', { className: 'pluribus-code pluribus-pair-code' }, pairCode) : null,
-        ),
-        h('div', { className: 'pluribus-muted' }, t('pair.myCode.hint')),
-        pairInfo ? h('div', { className: 'pluribus-pair-qr' },
-          qrMatrixSvg(pairInfo.uri),
-          h('div', { className: 'pluribus-pair-qrtext' },
-            h('div', { className: 'pluribus-muted' }, t('pair.qr.hint')),
-            h('code', { className: 'pluribus-code pluribus-pair-uri' }, pairInfo.uri),
-            (pairInfo.endpoints || []).length ? h('div', { className: 'pluribus-muted' }, pairInfo.endpoints.join(' · ')) : null,
+          ))
+        }
+        return h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.personal') },
+          h('div', { className: 'pluribus-global-cardhead' },
+            h('div', { className: 'pluribus-global-cardtitle' }, t('admin.section.personal')),
+            h('button', { type: 'button', className: 'pluribus-btn sm', onClick: focusPairSection }, t('pair.personal.scan')),
           ),
-        ) : null,
+          body,
+        )
+      }
 
-        h('div', { className: 'pluribus-global-subhead' }, t('pair.manual')),
-        h('div', { className: 'pluribus-admin-inline' },
-          h('input', {
-            className: 'pluribus-input', value: pairAddr, placeholder: t('lan.pair.addr'), 'aria-label': t('lan.pair.addr'),
-            onChange: e => setPairAddr(e.target.value),
-          }),
-          h('input', {
-            className: 'pluribus-input', value: pairCodeInput, placeholder: t('pair.manual.code'), 'aria-label': t('pair.manual.code'),
-            onChange: e => setPairCodeInput(e.target.value),
-            onKeyDown: e => { if (e.key === 'Enter') pairManual() },
-          }),
-          h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy) || !pairAddr.trim() || !pairCodeInput.trim(), onClick: pairManual }, t('lan.pair.connect')),
-        ),
-        h('div', { className: 'pluribus-muted' }, t('lan.pair.hint')),
+      const renderPair = () => {
+        const incoming = Array.isArray(state.pendingInvites) ? state.pendingInvites : []
+        const outgoing = Array.isArray(state.outgoingInvites) ? state.outgoingInvites : []
+        const incomingLive = hasLiveIncoming(incoming)
+        const card = pairCardView({ status, pairInfo, hasIncoming: incomingLive, pinned: pairPinned })
+        const qrUri = card.uri
+        const cardBody = []
+        cardBody.push(h('div', { key: 'cardhead', className: 'pluribus-global-cardhead' },
+          h('div', { className: 'pluribus-global-cardtitle' }, t('pair.myCode')),
+          h('span', { className: 'pluribus-tag' }, t('transport.self')),
+        ))
+        cardBody.push(h('div', { key: 'name', className: 'pluribus-admin-inline' },
+          h('span', { className: 'pluribus-global-devicename' }, status?.deviceName || status?.deviceId || '—'),
+          status?.deviceId ? h('code', { className: 'pluribus-code' }, status.deviceId) : null,
+        ))
+        if (lanLabels.length) cardBody.push(h('div', { key: 'addrs', className: 'pluribus-global-addrs' },
+          lanLabels.map(label => h('code', { key: label, className: 'pluribus-code pluribus-lan-addr' }, label))))
+        cardBody.push(h('div', { key: 'code', className: 'pluribus-pair-cardcode' },
+          h('span', { className: 'pluribus-label' }, t('pair.card.code')),
+          card.showCode
+            ? h('code', { className: 'pluribus-code pluribus-pair-code' }, card.code)
+            : h('span', { className: card.showBurned || card.showExpired ? 'pluribus-global-error' : 'pluribus-muted' },
+              card.showBurned ? t('pair.card.burned') : card.showExpired ? t('pair.card.expired') : t('pair.card.none')),
+        ))
+        if (card.showCode && card.expiresAt) {
+          cardBody.push(h('div', { key: 'expires', className: 'pluribus-muted' }, t('pair.card.expires', { time: stampLabel(card.expiresAt) })))
+        }
+        if (card.hasIncoming) cardBody.push(h('div', { key: 'hold', className: 'pluribus-muted' }, t('pair.card.incomingHold')))
+        cardBody.push(h('div', { key: 'actions', className: 'pluribus-admin-inline' },
+          h('button', { type: 'button', className: 'pluribus-btn sm pluribus-pair-refresh', disabled: Boolean(busy), onClick: genPairCode }, t('pair.card.refresh')),
+          h('button', {
+            type: 'button', role: 'switch', 'aria-checked': card.pinned, 'aria-label': t('pair.card.pin'),
+            className: 'pluribus-btn sm pluribus-pair-pin' + (card.pinned ? ' primary' : ''),
+            onClick: togglePairPin,
+          }, card.pinned ? t('pair.card.pinned') : t('pair.card.pin')),
+        ))
+        cardBody.push(h('div', { key: 'hint', className: 'pluribus-muted pluribus-global-hint' }, card.pinned ? t('pair.card.pinnedHint') : t('pair.card.autoHint')))
+        if (qrUri) {
+          cardBody.push(h('div', { key: 'qr', className: 'pluribus-pair-qr' },
+            qrMatrixSvg(qrUri),
+            h('div', { className: 'pluribus-pair-qrtext' },
+              h('div', { className: 'pluribus-muted' }, t('pair.qr.hint')),
+              h('code', { className: 'pluribus-code pluribus-pair-uri' }, qrUri),
+              card.endpoints.length ? h('div', { className: 'pluribus-muted' }, card.endpoints.join(' · ')) : null,
+            ),
+          ))
+        }
+        cardBody.push(h('div', { key: 'myhint', className: 'pluribus-muted' }, t('pair.myCode.hint')))
 
-        h('div', { className: 'pluribus-global-subhead' }, t('pair.pending')),
-        (state.pendingInvites || []).length === 0
-          ? h('div', { className: 'pluribus-global-empty' }, t('pair.pending.empty'))
-          : (state.pendingInvites || []).map(inv => {
-            const draft = inviteDrafts[inv.inviteId] || {}
-            const from = inv.from || {}
-            return h('div', { key: inv.inviteId, className: 'pluribus-admin-item' },
-              h('div', { className: 'pluribus-admin-itemhead' },
-                h('span', { className: 'pluribus-global-devicename' }, from.name || from.deviceId || '?'),
-                inviteEndpoints(inv).length ? h('span', { className: 'pluribus-muted' }, inviteEndpoints(inv).join(' · ')) : null,
-                inv.expiresAt ? h('span', { className: 'pluribus-muted' }, t('pair.pending.expires', { time: stampLabel(inv.expiresAt) })) : null,
-              ),
-              h('div', { className: 'pluribus-admin-inline' },
-                h('input', {
-                  className: 'pluribus-input', value: draft.code || '', placeholder: t('pair.pending.code'), 'aria-label': t('pair.pending.code'),
-                  onChange: e => setInviteDrafts(prev => ({ ...prev, [inv.inviteId]: { ...(prev[inv.inviteId] || {}), code: e.target.value } })),
-                }),
+        // ---- incoming invites: invited side only shows a code AFTER agreeing.
+        const incomingRows = incoming.map(inv => {
+          const from = inv?.from || {}
+          const accepted = inv?.status === 'accepted'
+          const draft = inviteDrafts[inv?.inviteId] || {}
+          const rowEps = inviteEndpoints(inv)
+          const shownCode = accepted ? String(inv?.code || '') : ''
+          return h('div', { key: inv?.inviteId || from.deviceId, className: 'pluribus-admin-item pluribus-incoming-item' },
+            h('div', { className: 'pluribus-admin-itemhead' },
+              h('span', { className: 'pluribus-global-devicename' }, from.name || from.deviceId || '?'),
+              from.platform ? h('span', { className: 'pluribus-tag' }, from.platform) : null,
+              h('span', { className: 'pluribus-tag' + (accepted ? ' done' : ' awaiting-confirm') }, accepted ? t('pair.pending.codeShown') : t('pair.pending.waiting')),
+              inv?.expiresAt ? h('span', { className: 'pluribus-muted' }, t('pair.pending.expires', { time: stampLabel(inv.expiresAt) })) : null,
+            ),
+            rowEps.length ? h('div', { className: 'pluribus-muted' }, rowEps.join(' · ')) : null,
+            accepted
+              ? h('div', { className: 'pluribus-pair-waiting' },
+                h('code', { className: 'pluribus-code pluribus-pair-code pluribus-pair-shown-code' }, shownCode || '—'),
+                h('span', { className: 'pluribus-muted' }, t('pair.pending.codeShown')),
+                h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy), onClick: () => respondInvite(inv.inviteId, false) }, t('pair.pending.reject')),
+              )
+              : h('div', { className: 'pluribus-admin-inline' },
                 h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: Boolean(busy), onClick: () => respondInvite(inv.inviteId, true) }, t('pair.pending.accept')),
                 h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy), onClick: () => respondInvite(inv.inviteId, false) }, t('pair.pending.reject')),
               ),
-              draft.error ? h('div', { className: 'pluribus-global-error', role: 'alert' }, draft.error) : null,
-            )
-          }),
-      )
+            draft.error ? h('div', { className: 'pluribus-global-error', role: 'alert' }, draft.error) : null,
+          )
+        })
+
+        // ---- outgoing invites: inviter side types the peer's code once accepted.
+        const outgoingRows = outgoing.map(inv => {
+          const to = inv?.to || {}
+          const accepted = inv?.status === 'accepted'
+          const draft = outgoingDrafts[inv?.inviteId] || {}
+          return h('div', { key: inv?.inviteId || to.deviceId, className: 'pluribus-admin-item pluribus-outgoing-item' },
+            h('div', { className: 'pluribus-admin-itemhead' },
+              h('span', { className: 'pluribus-global-devicename' }, to.name || to.deviceId || '?'),
+              h('span', { className: 'pluribus-tag' + (accepted ? ' done' : ' awaiting-confirm') },
+                accepted ? t('pair.request.acceptedHint') : t('pair.request.waiting')),
+              inv?.expiresAt ? h('span', { className: 'pluribus-muted' }, t('pair.outgoing.expires', { time: stampLabel(inv.expiresAt) })) : null,
+            ),
+            inv?.legacy === true ? h('div', { className: 'pluribus-muted', role: 'status' }, t('pair.invite.legacy')) : null,
+            accepted
+              ? h('div', { className: 'pluribus-admin-inline' },
+                h('input', {
+                  className: 'pluribus-input pluribus-outgoing-code-input', value: draft.code || '',
+                  placeholder: t('pair.outgoing.codePlaceholder'), 'aria-label': t('pair.outgoing.code'),
+                  onChange: e => setOutgoingDrafts(prev => ({ ...prev, [inv.inviteId]: { ...(prev[inv.inviteId] || {}), code: e.target.value } })),
+                  onKeyDown: e => { if (e.key === 'Enter') dialOutgoing(inv) },
+                }),
+                h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: Boolean(busy), onClick: () => dialOutgoing(inv) }, t('pair.outgoing.pair')),
+                h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy), onClick: () => cancelOutgoing(inv) }, t('pair.outgoing.cancel')),
+              )
+              : h('div', { className: 'pluribus-admin-inline' },
+                h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy), onClick: () => cancelOutgoing(inv) }, t('pair.outgoing.cancel')),
+              ),
+            draft.error ? h('div', { className: 'pluribus-global-error', role: 'alert' }, draft.error) : null,
+          )
+        })
+
+        const manualCard = h('div', { key: 'manual', className: 'pluribus-admin-item' },
+          h('div', { className: 'pluribus-global-subhead' }, t('pair.manual')),
+          h('div', { className: 'pluribus-admin-inline' },
+            h('input', {
+              className: 'pluribus-input', value: pairAddr, placeholder: t('lan.pair.addr'), 'aria-label': t('lan.pair.addr'),
+              onChange: e => setPairAddr(e.target.value),
+            }),
+            h('input', {
+              className: 'pluribus-input', value: pairCodeInput, placeholder: t('pair.manual.code'), 'aria-label': t('pair.manual.code'),
+              onChange: e => setPairCodeInput(e.target.value),
+              onKeyDown: e => { if (e.key === 'Enter') pairManual() },
+            }),
+            h('button', { type: 'button', className: 'pluribus-btn sm pluribus-manual-connect', disabled: Boolean(busy) || !pairAddr.trim() || !pairCodeInput.trim(), onClick: pairManual }, t('lan.pair.connect')),
+          ),
+          h('div', { className: 'pluribus-muted' }, t('lan.pair.hint')),
+          h('label', { className: 'pluribus-field' },
+            h('span', { className: 'pluribus-label' }, t('pair.paste.label')),
+            h('div', { className: 'pluribus-admin-inline' },
+              h('input', {
+                className: 'pluribus-input pluribus-paste-input', value: pairPaste, placeholder: t('pair.paste.placeholder'),
+                'aria-label': t('pair.paste.label'), onChange: e => setPairPaste(e.target.value),
+                onKeyDown: e => { if (e.key === 'Enter') pairFromPaste() },
+              }),
+              h('button', { type: 'button', className: 'pluribus-btn sm pluribus-paste-connect', disabled: Boolean(busy) || !pairPaste.trim(), onClick: pairFromPaste }, t('pair.paste.connect')),
+            ),
+          ),
+          h('div', { className: 'pluribus-muted' }, t('pair.paste.hint')),
+        )
+
+        return h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.pair'), ref: pairSectionRef },
+          h('div', { className: 'pluribus-global-cardhead' }, h('div', { className: 'pluribus-global-cardtitle' }, t('admin.section.pair'))),
+          h('div', { key: 'card', className: 'pluribus-admin-item' }, cardBody),
+
+          h('div', { className: 'pluribus-global-subhead' }, t('pair.discovered')),
+          (state.discovered || []).length === 0
+            ? h('div', { className: 'pluribus-global-empty' }, t('pair.discovered.empty'))
+            : (state.discovered || []).map(d => h('div', { key: d.deviceId, className: 'pluribus-admin-item' },
+              h('div', { className: 'pluribus-admin-itemhead' },
+                h('span', { className: 'pluribus-dot on' }),
+                h('span', { className: 'pluribus-global-devicename' }, d.name || d.deviceId),
+                d.platform ? h('span', { className: 'pluribus-tag' }, d.platform) : null,
+                h('span', { className: 'pluribus-muted' }, t('pair.lastSeen', { time: d.lastSeen ? stampLabel(d.lastSeen) : '—' })),
+                h('button', { type: 'button', className: 'pluribus-btn sm primary', disabled: Boolean(busy), onClick: () => inviteDiscovered(d) }, t('pair.invite')),
+              ),
+              h('div', { className: 'pluribus-muted' }, inviteEndpoints(d).join(' · ')),
+            )),
+
+          h('div', { className: 'pluribus-global-subhead' }, t('pair.pending')),
+          incoming.length === 0
+            ? h('div', { className: 'pluribus-global-empty' }, t('pair.pending.empty'))
+            : incomingRows,
+
+          h('div', { className: 'pluribus-global-subhead' }, t('pair.outgoing.title')),
+          outgoing.length === 0
+            ? h('div', { className: 'pluribus-global-empty' }, t('pair.outgoing.empty'))
+            : outgoingRows,
+
+          manualCard,
+        )
+      }
 
       const renderDevices = () => h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.devices') },
         h('div', { className: 'pluribus-global-cardhead' },
@@ -2583,6 +3886,7 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
             ? h('div', { className: 'pluribus-global-empty' }, t('loading'))
             : h('div', { className: 'pluribus-admin-sections' },
               renderLocal(),
+              renderPersonal(),
               renderPair(),
               renderDevices(),
               renderGroups(),
@@ -2635,6 +3939,25 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
           label: () => t('view.pluribus'),
         }, PluribusPanelIcon))
         // The old conversation tab and header capsule slots are intentionally NOT registered (v3 1.8).
+        // Native @ trigger source (chip + ASCII lexicon) — registered through a NESTED
+        // inject so the module-level `inject` stays ['slots','connection','locale'] and a
+        // missing inputTriggers service never blocks the rest of the plugin.
+        mentionCtx = ctx
+        try {
+          if (typeof ctx.inject === 'function') {
+            ctx.inject(['inputTriggers'], (scope) => {
+              const svcName = 'inputTriggers'
+              const svc = scope?.inputTriggers ?? (typeof scope?.get === 'function' ? scope.get(svcName) : undefined)
+              if (!svc || typeof svc.registerSource !== 'function') return
+              const effect = typeof scope?.effect === 'function' ? (fn) => scope.effect(fn) : (fn) => ctx.effect(fn)
+              effect(() => svc.registerSource(mentionSource))
+            })
+          } else {
+            const triggerName = 'inputTriggers'
+            const svc = typeof ctx.get === 'function' ? ctx.get(triggerName) : undefined
+            if (svc && typeof svc.registerSource === 'function') ctx.effect(() => svc.registerSource(mentionSource))
+          }
+        } catch { /* the trigger source is additive: never break activation */ }
       },
       // Pure helpers exposed for tests/client.test.mjs; the plugin loader ignores unknown exports.
       __test: {
@@ -2647,6 +3970,10 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         memberSections, flattenMembers, insertPlainMention, atMenu,
         sourceType, sourceHeaderModel, selectPluribusSource, selectPlaceholder, PLACEHOLDER_HINT, noteBoundSessions,
         dockTasks,
+        pairFailureText, pairFailureTextOf, outgoingInviteOf, incomingInviteOf, pairCardState,
+        PAIR_REFRESH_MS, pairCardStore, pairPinnedRotator, liveIncomingInvites, hasLiveIncoming, pairCardView, createPairRefresher,
+        parsePairUri, resolveAccountService, accountClientMetadata, loadPersonalProfile,
+        mentionSource, noteMentionCache, mentionLexicon, subscribeMentionLexicon, __resetMentionCache,
         qrEncode, qrMatrixSvg,
       },
     }

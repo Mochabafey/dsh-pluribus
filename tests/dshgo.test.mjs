@@ -18,7 +18,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PluribusCore } from '../src/host/core.js'
-import { registerDshGo, pairUri, parsePairUri, scannerAvailable, DSHGO_ACTION_ID } from '../src/host/dshgo.js'
+import { registerDshGo, pairUri, parsePairUri, scannerAvailable, openPanelEffect, cardContainer, cardContainerType, DSHGO_ACTION_ID } from '../src/host/dshgo.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
@@ -100,21 +100,38 @@ async function setup(t, { withBridge = true, withOn = true } = {}) {
 /** Minimal fake core for actions that need a LAN/discovery bridge. */
 function fakeCore() {
   const calls = []
+  const listeners = new Set()
+  const fire = () => { for (const l of [...listeners]) { try { l() } catch { /* ignore */ } } }
   const core = {
     deviceId: 'self-id',
     state: { lanPairCode: '123456', settings: {} },
     status: () => ({
       deviceId: 'self-id', deviceName: 'GoPhone', relayReady: false, lanReady: true, lanPort: 8788,
-      lanAddrs: ['192.168.1.5'], discoveryReady: true, discovered: 1, pendingInvites: 0, lanPairOpen: true,
+      lanAddrs: ['192.168.1.5'], discoveryReady: true, discovered: 1, pendingInvites: core.invites.length,
+      outgoingInvites: core.outgoing.length, lanPairOpen: core.state.lanPairState !== 'expired' && core.state.lanPairState !== 'burned',
+      lanPairState: core.state.lanPairState || 'open',
     }),
-    onEvent: () => () => {},
+    onEvent: (cb) => { listeners.add(cb); return () => listeners.delete(cb) },
     listDiscovered: () => [{ deviceId: 'p1', name: 'Peer', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.1.9'], lastSeen: Date.now() }],
-    listPairInvites: () => [],
+    invites: [],
+    outgoing: [],
+    listPairInvites: () => core.invites,
+    listOutgoingPairInvites: () => core.outgoing,
+    pairInfo: () => {
+      const code = core.state.lanPairState === 'open' || !core.state.lanPairState ? String(core.state.lanPairCode || '') : ''
+      return {
+        code, host: '192.168.1.5', port: 8788, deviceId: 'self-id',
+        state: core.state.lanPairState || 'open', expiresAt: 0,
+        endpoints: ['192.168.1.5:8788'],
+        uri: code ? `http://192.168.1.5:8788/pair?host=192.168.1.5&port=8788&code=${code}&deviceId=self-id` : '',
+        pluribusUri: code ? `pluribus://pair?host=192.168.1.5&port=8788&code=${code}&deviceId=self-id` : '',
+      }
+    },
     listDevices: () => [{ deviceId: 'self-id', name: 'GoPhone', self: true, online: true, transport: 'self' }],
     listGroups: () => [{ id: 'g1', name: 'Team', memberDeviceIds: ['p1'] }],
     rooms: () => [{ id: 'r1', title: 'Room', members: [{ deviceId: 'self-id' }], lastSeq: 2 }],
-    newLanPairCode: () => { core.state.lanPairCode = '654321'; return '654321' },
-    invitePair: () => ({ inviteId: 'inv-1' }),
+    newLanPairCode: () => { core.state.lanPairCode = '654321'; core.state.lanPairState = 'open'; return '654321' },
+    invitePair: () => ({ inviteId: 'inv-1', delivered: true, legacy: false }),
     removePeer: () => ({ ok: true }),
     blockDevice: ({ deviceId }) => {
       core.state.blocked = [...(core.state.blocked || []), deviceId]
@@ -129,30 +146,75 @@ function fakeCore() {
     createRoom: ({ title }) => ({ id: 'r2', title }),
     deleteRoom: () => ({ ok: true }),
     kickMember: () => ({}),
-    respondPairInvite: async () => ({ ok: true }),
+    respondPairInvite: async ({ inviteId, accept }) => {
+      if (accept) {
+        return {
+          ok: true, code: '654321',
+          uri: 'http://192.168.1.5:8788/pair?host=192.168.1.5&port=8788&code=654321&deviceId=self-id',
+          endpoints: ['192.168.1.5:8788'], expiresAt: Date.now() + 600000,
+        }
+      }
+      return { ok: true, delivered: true }
+    },
+    pairWithInvite: async () => ({ ok: true, deviceId: 'p1' }),
+    cancelOutgoingInvite: () => ({ ok: true }),
     pairViaLan: async () => true,
   }
-  for (const name of ['newLanPairCode', 'invitePair', 'removePeer', 'blockDevice', 'unblockPeer', 'createGroup', 'deleteGroup', 'createRoom', 'deleteRoom', 'kickMember', 'respondPairInvite', 'pairViaLan']) {
+  for (const name of ['newLanPairCode', 'invitePair', 'removePeer', 'blockDevice', 'unblockPeer', 'createGroup', 'deleteGroup', 'createRoom', 'deleteRoom', 'kickMember', 'respondPairInvite', 'pairWithInvite', 'cancelOutgoingInvite', 'pairViaLan']) {
     const fn = core[name]
     core[name] = (...args) => { calls.push({ name, args }); return fn(...args) }
   }
   core.calls = calls
+  core.emitEvent = fire
   return core
 }
 
-function setupFake(t) {
+function setupFake(t, bridgeExtra = {}) {
   const core = fakeCore()
   const calls = []
   const onCalls = []
+  const opened = []
+  const refreshed = []
+  const emitted = []
   const bridge = {
     panel(id, def) { calls.push({ id, def }) },
     on(id, handler) { onCalls.push({ id, handler }) },
+    open(effect) { opened.push(effect) },
+    refresh(id) { refreshed.push(id) },
+    emit(id, effect) { emitted.push({ id, effect }) },
+    ...bridgeExtra,
   }
   registerDshGo({ inject(names, cb) { cb({ dshGo: bridge }) }, logger: { warn() {} } }, core)
-  return { core, calls, onCalls, def: calls[0].def }
+  return { core, calls, onCalls, def: calls[0].def, opened, refreshed, emitted, bridge }
 }
 
 const V2_CAPS = { locale: 'zh', components: ['tabs', 'form', 'textField', 'select', 'text', 'list', 'actions'] }
+const V1_CAPS = { locale: 'zh' }
+const waitTick = () => new Promise(r => setTimeout(r, 30))
+/** Poll for an async condition (the arrival path has two coalesced 0ms timer hops). */
+async function waitUntil(fn, { timeoutMs = 1500, intervalMs = 3 } = {}) {
+  const started = Date.now()
+  for (;;) {
+    if (fn()) return true
+    if (Date.now() - started > timeoutMs) return false
+    await new Promise(r => setTimeout(r, intervalMs))
+  }
+}
+
+/** Grab the snapshot the panel's data function emits right now. */
+function snapOf(def) {
+  let snap
+  const cancel = def.data({}, (d) => { snap = d })
+  cancel()
+  return snap
+}
+
+const INCOMING_PENDING = { inviteId: 'i1', from: { deviceId: 'p1', name: 'Peer Phone' }, expiresAt: 9_999_999_999_999, status: 'pending', flow: 'inviter-codes' }
+const INCOMING_ACCEPTED = { inviteId: 'i1', from: { deviceId: 'p1', name: 'Peer Phone' }, expiresAt: 9_999_999_999_999, status: 'accepted', flow: 'inviter-codes', code: '654321' }
+const OUTGOING_PENDING = { inviteId: 'o1', to: { deviceId: 'p1', name: 'Peer Phone', host: '192.168.1.9', port: 8788 }, status: 'pending', legacy: false, expiresAt: 9_999_999_999_999, createdAt: 2 }
+const OUTGOING_PENDING_LEGACY = { ...OUTGOING_PENDING, legacy: true }
+const OUTGOING_ACCEPTED = { ...OUTGOING_PENDING, status: 'accepted', acceptedAt: 3 }
+const OUTGOING_ACCEPTED_LEGACY = { ...OUTGOING_PENDING_LEGACY, status: 'accepted' }
 
 // ── manifest (v3 P3: one entry, no strip, budgets) ──────────────────────────
 
@@ -351,7 +413,13 @@ test('dshGo data: snapshot has discovered/pendingInvites/groups/rooms/devices + 
   const emitted2 = []
   const cancel2 = def.data({}, (data) => emitted2.push(data))
   assert.equal(emitted2[0].pairing.code, code)
-  assert.ok(emitted2[0].pairing.uri.startsWith('pluribus://pair?'))
+  assert.ok(emitted2[0].pairing.uri.startsWith('http://192.168.1.5:8788/pair?'), 'URI is the http form rendered as QR')
+  assert.ok(emitted2[0].pairing.uri.includes(`code=${code}`))
+  assert.equal(emitted2[0].pairing.state, 'open')
+  assert.equal(emitted2[0].pairing.card, null, 'no invites → no pairing card')
+  for (const key of ['pairUrl', 'dialCode', 'host', 'port', 'code', 'inviteId', 'inviteCode', 'groupName', 'roomTitle']) {
+    assert.equal(typeof emitted2[0].form[key], 'string', `form.${key} exists`)
+  }
   cancel2()
 
   // live core state: group/room/device lists flow into the snapshot
@@ -398,14 +466,23 @@ test('dshGo actions: refresh/newCode/copyPairInfo', (t) => {
   const out = def.actions.newCode()
   assert.equal(out.refresh, true)
   assert.equal(core.state.lanPairCode, '654321')
-  assert.ok(core.calls.some(c => c.name === 'newLanPairCode'))
+  // explicit refresh must force a new code (force:true); the passive path keeps an invite's code
+  assert.deepEqual(core.calls.find(c => c.name === 'newLanPairCode').args, [{ force: true }])
   const copy = def.actions.copyPairInfo()
-  assert.ok(copy.copy.includes('pluribus://pair?') || copy.copy.length > 0)
+  assert.ok(copy.copy.includes('http://192.168.1.5:8788/pair?'), 'copies the http pairing URI')
+  assert.ok(copy.copy.includes('654321'), 'and the code')
+  // expired / burned: no uri, no empty copy
+  core.state.lanPairState = 'burned'
+  const copyBurned = def.actions.copyPairInfo()
+  assert.ok(copyBurned.copy.length > 0, 'burned code still copies something usable')
+  core.state.lanPairState = 'open'
 })
 
 test('dshGo actions: invitePair / removeDevice / group CRUD / room CRUD', (t) => {
   const { core, def } = setupFake(t)
-  assert.ok(def.actions.invitePair({}, { value: { deviceId: 'p1' } }).refresh)
+  const invited = def.actions.invitePair({}, { value: { deviceId: 'p1' } })
+  assert.ok(invited.refresh)
+  assert.ok(invited.toast.includes('已发送'), 'delivered invite says it was sent')
   assert.deepEqual(core.calls.at(-1), { name: 'invitePair', args: [{ deviceId: 'p1' }] })
 
   def.actions.removeDevice({}, { value: { deviceId: 'p1' } })
@@ -504,25 +581,57 @@ test('dshGo actions: missing args → toast, no core call', (t) => {
   assert.ok(def.actions.pairManual({}, { value: { values: {} } }).toast)
 })
 
-test('dshGo actions: rejectInvite calls respondPairInvite(accept:false)', async (t) => {
+test('dshGo actions: rejectInvite calls respondPairInvite(accept:false) with no code', async (t) => {
   const { core, def } = setupFake(t)
   const out = def.actions.rejectInvite({}, { value: { inviteId: 'i1' } })
-  assert.ok(out.refresh)
-  await new Promise(r => setTimeout(r, 0))
+  assert.ok(out.pending, 'rejectInvite is deferred (async)')
+  const effects = await out.result()
   assert.deepEqual(core.calls.at(-1), { name: 'respondPairInvite', args: [{ inviteId: 'i1', accept: false }] })
+  assert.ok([].concat(effects).some(e => e.toast && e.toast.includes('已拒绝')))
 })
 
-test('dshGo actions: acceptInvite is a deferred handler that calls respondPairInvite with the code', async (t) => {
+test('dshGo actions: acceptInvite accepts WITHOUT any code, then shows the local code', async (t) => {
   const { core, def } = setupFake(t)
-  const out = def.actions.acceptInvite({}, { value: { values: { 'data.form.inviteId': 'i1', 'data.form.inviteCode': '123456' } } })
+  // no inviteCode / inviteId form field at all: the invite id comes from event.value
+  const out = def.actions.acceptInvite({}, { value: { inviteId: 'i1' } })
   assert.ok(out.pending, 'acceptInvite returns a deferred result')
-  const effects = await out.result()
-  assert.deepEqual(core.calls.at(-1), { name: 'respondPairInvite', args: [{ inviteId: 'i1', code: '123456', accept: true }] })
-  assert.ok(Array.isArray(effects))
-  assert.ok(effects.some(e => e.toast), 'success toast')
-  assert.ok(effects.some(e => e.patch), 'clears the draft fields')
+  const effects = [].concat(await out.result())
+  assert.deepEqual(core.calls.at(-1), { name: 'respondPairInvite', args: [{ inviteId: 'i1', accept: true }] }, 'no code is sent when accepting')
+  assert.ok(effects.some(e => e.toast && e.toast.includes('已同意')), 'success toast asks the other device to type the code')
+  assert.ok(effects[0].toast.length <= 40, 'toast is clipped to 40 chars')
   // deferred effects must not carry refresh (bridge rejects it in a deferred result)
   assert.equal(effects.some(e => e.refresh), false)
+  // idempotent: a second tap also succeeds and never sends a code
+  const out2 = def.actions.acceptInvite({}, { value: { inviteId: 'i1' } })
+  await out2.result()
+  assert.equal(core.calls.filter(c => c.name === 'respondPairInvite').length, 2)
+  assert.deepEqual(core.calls.at(-1), { name: 'respondPairInvite', args: [{ inviteId: 'i1', accept: true }] })
+})
+
+test('dshGo actions: acceptInvite failure (undelivered) → toast, no success claim', async (t) => {
+  const { core, def } = setupFake(t)
+  core.respondPairInvite = async () => ({ ok: false, reason: 'undelivered', error: 'pair accept not delivered' })
+  const out = def.actions.acceptInvite({}, { value: { inviteId: 'i1' } })
+  const effects = [].concat(await out.result())
+  const t1 = effects.find(e => e.toast)
+  assert.ok(t1 && !t1.toast.includes('已同意'), 'must not say accepted when the accept was undelivered')
+  // no invite at all → toast, no core call
+  const before = core.calls.length
+  assert.ok(def.actions.acceptInvite({}, {}).toast)
+  assert.equal(core.calls.length, before)
+})
+
+test('dshGo actions: acceptCard / rejectCard resolve the active incoming card invite', async (t) => {
+  const { core, def } = setupFake(t)
+  core.invites = [INCOMING_PENDING]
+  const accepted = def.actions.acceptCard({}, {})
+  assert.ok(accepted.pending)
+  await accepted.result()
+  assert.deepEqual(core.calls.at(-1), { name: 'respondPairInvite', args: [{ inviteId: 'i1', accept: true }] })
+  const rejected = def.actions.rejectCard({}, {})
+  assert.ok(rejected.pending)
+  await rejected.result()
+  assert.deepEqual(core.calls.at(-1), { name: 'respondPairInvite', args: [{ inviteId: 'i1', accept: false }] })
 })
 
 test('dshGo actions: pairManual deferred result calls core.pairViaLan and reports failure', async (t) => {
@@ -544,4 +653,712 @@ test('dshGo actions: scanPair without a scanner degrades to a toast (no throw)',
   const out = def.actions.scanPair({}, {})
   assert.ok(out.toast)
   assert.equal(out.pending, undefined)
+})
+
+test('dshGo actions: scanPair without a scanner mentions the paste-URL path', (t) => {
+  const { def } = setupFake(t)
+  const out = def.actions.scanPair({}, {})
+  assert.ok(out.toast.includes('不支持扫码'))
+  assert.ok(out.toast.includes('粘贴配对 URL') || out.toast.includes('地址+配对码'))
+})
+
+// ── pairing card: snapshot shape ─────────────────────────────────────────────
+
+test('dshGo snapshot: pairing.card is null without invites and carries state/counts', (t) => {
+  const { core, def } = setupFake(t)
+  const snap = snapOf(def)
+  assert.equal(snap.pairing.card, null)
+  assert.equal(snap.pairing.state, 'open')
+  assert.equal(snap.pairing.outgoingCount, 0)
+  assert.equal(snap.pairing.pendingCount, 0)
+  assert.equal(snap.pairing.expired, false)
+  assert.equal(snap.pairing.burned, false)
+  assert.equal(snap.form.pairUrl, '')
+  assert.equal(snap.form.dialCode, '')
+  assert.deepEqual(snap.outgoingInvites, [])
+
+  core.state.lanPairState = 'expired'
+  const expired = snapOf(def)
+  assert.equal(expired.pairing.state, 'expired')
+  assert.equal(expired.pairing.expired, true)
+  assert.equal(expired.pairing.code, '', 'expired code is not shown')
+  assert.equal(expired.pairing.uri, '')
+  core.state.lanPairState = 'burned'
+  assert.equal(snapOf(def).pairing.burned, true)
+})
+
+test('dshGo snapshot: incoming invites → card (pending without code, then accepted with code)', (t) => {
+  const { core, def } = setupFake(t)
+  core.invites = [INCOMING_PENDING]
+  let snap = snapOf(def)
+  assert.equal(snap.pairing.card.kind, 'incoming')
+  assert.equal(snap.pairing.card.status, 'pending')
+  assert.equal(snap.pairing.card.inviteId, 'i1')
+  assert.equal(snap.pairing.card.name, 'Peer Phone')
+  assert.equal(snap.pairing.card.code, '', 'pending invite has no code yet')
+  assert.equal(snap.pairing.pendingCount, 1)
+  assert.equal(snap.pairing.outgoingCount, 0)
+  // list item tap ACCEPTS (never rejects); subtitle no longer asks to type their code
+  const item = snap.pendingInvites[0]
+  assert.equal(item.action.id, 'acceptInvite')
+  assert.deepEqual(item.action.args, { inviteId: 'i1' })
+  assert.notEqual(item.action.id, 'rejectInvite')
+  assert.ok(item.subtitle.includes('同意后显示本机配对码'))
+  assert.equal(item.subtitle.includes('需输入对方配对码'), false)
+  assert.equal(JSON.stringify(snap).includes('"action":{"id":"rejectInvite"'), false, 'no list item rejects on tap')
+
+  // accepted: code appears on this device, invite stays listed
+  core.invites = [INCOMING_ACCEPTED]
+  snap = snapOf(def)
+  assert.equal(snap.pairing.card.kind, 'incoming')
+  assert.equal(snap.pairing.card.status, 'accepted')
+  assert.equal(snap.pairing.card.code, '654321')
+  assert.ok(snap.pairing.card.expiresAt > 0)
+  assert.ok(snap.pairing.card.text.includes('已同意'))
+  assert.equal(snap.pairing.pendingCount, 0)
+  assert.equal(snap.pendingInvites[0].action.id, 'openInvite')
+  assert.ok(snap.pendingInvites[0].subtitle.includes('已同意'))
+  assert.ok(snap.pendingInvites[0].trailing.includes('654321'))
+  // small + JSON-serializable
+  assert.deepEqual(JSON.parse(JSON.stringify(snap.pairing.card)), snap.pairing.card)
+  assert.ok(Buffer.byteLength(JSON.stringify(snap)) <= 32 * 1024)
+})
+
+test('dshGo snapshot: incoming accepted wins over a newer pending invite', (t) => {
+  const { core, def } = setupFake(t)
+  core.invites = [
+    { ...INCOMING_PENDING, inviteId: 'i2', from: { deviceId: 'p2', name: 'Newer' }, expiresAt: 9_999_999_999_999 },
+    INCOMING_ACCEPTED,
+  ]
+  const snap = snapOf(def)
+  assert.equal(snap.pairing.card.inviteId, 'i1')
+  assert.equal(snap.pairing.card.status, 'accepted')
+  assert.equal(snap.pairing.card.code, '654321')
+  assert.equal(snap.pairing.pendingCount, 1)
+})
+
+test('dshGo snapshot: outgoing invites → card (pending, accepted, legacy) + list items', (t) => {
+  const { core, def } = setupFake(t)
+  core.outgoing = [OUTGOING_PENDING]
+  let snap = snapOf(def)
+  assert.equal(snap.pairing.card.kind, 'outgoing')
+  assert.equal(snap.pairing.card.status, 'pending')
+  assert.equal(snap.pairing.card.inviteId, 'o1')
+  assert.equal(snap.pairing.card.name, 'Peer Phone')
+  assert.equal(snap.pairing.card.legacy, false)
+  assert.ok(snap.pairing.card.text.includes('等待对方同意'))
+  assert.equal(snap.pairing.outgoingCount, 1)
+  assert.equal(snap.outgoingInvites.length, 1)
+  assert.equal(snap.outgoingInvites[0].title, 'Peer Phone')
+  assert.equal(snap.outgoingInvites[0].subtitle, '等待对方同意…')
+  assert.deepEqual(snap.outgoingInvites[0].action, { id: 'cancelInvite', args: { inviteId: 'o1' } })
+
+  core.outgoing = [OUTGOING_ACCEPTED]
+  snap = snapOf(def)
+  assert.equal(snap.pairing.card.status, 'accepted')
+  assert.ok(snap.pairing.card.text.includes('对方已同意，请输入配对码'))
+  assert.equal(snap.outgoingInvites[0].subtitle, '对方已同意，请输入配对码')
+  assert.deepEqual(snap.outgoingInvites[0].action, { id: 'openInvite', args: { inviteId: 'o1' } })
+
+  core.outgoing = [OUTGOING_PENDING_LEGACY]
+  snap = snapOf(def)
+  assert.equal(snap.pairing.card.legacy, true)
+  assert.ok(snap.pairing.card.text.includes('较旧'))
+  assert.ok(snap.outgoingInvites[0].subtitle.includes('对方版本较旧'))
+  assert.deepEqual(snap.outgoingInvites[0].action, { id: 'cancelInvite', args: { inviteId: 'o1' } })
+
+  // outgoing accepted wins over a newer pending one
+  core.outgoing = [{ ...OUTGOING_PENDING, inviteId: 'o2', createdAt: 99 }, OUTGOING_ACCEPTED]
+  snap = snapOf(def)
+  assert.equal(snap.pairing.card.inviteId, 'o1')
+  assert.equal(snap.pairing.card.status, 'accepted')
+  // incoming always wins over outgoing
+  core.invites = [INCOMING_PENDING]
+  snap = snapOf(def)
+  assert.equal(snap.pairing.card.kind, 'incoming')
+})
+
+// ── pairing card: rendered view across states, locales, caps ─────────────────
+
+const CARD_STATES = [
+  ['none', { invites: [], outgoing: [] }],
+  ['incoming-pending', { invites: [INCOMING_PENDING], outgoing: [] }],
+  ['incoming-accepted', { invites: [INCOMING_ACCEPTED], outgoing: [] }],
+  ['outgoing-pending', { invites: [], outgoing: [OUTGOING_PENDING] }],
+  ['outgoing-pending-legacy', { invites: [], outgoing: [OUTGOING_PENDING_LEGACY] }],
+  ['outgoing-accepted', { invites: [], outgoing: [OUTGOING_ACCEPTED] }],
+  ['outgoing-accepted-legacy', { invites: [], outgoing: [OUTGOING_ACCEPTED_LEGACY] }],
+]
+const ALL_CAPS = [
+  ['v2-zh', V2_CAPS],
+  ['v2-en', { ...V2_CAPS, locale: 'en' }],
+  ['v1-zh', V1_CAPS],
+  ['v1-en', { locale: 'en' }],
+  ['v2-dialog', { ...V2_CAPS, components: [...V2_CAPS.components, 'dialog'] }],
+  ['v2-sheet', { ...V2_CAPS, components: [...V2_CAPS.components, 'sheet'] }],
+  ['v2-modal-en', { ...V2_CAPS, locale: 'en', components: [...V2_CAPS.components, 'modal'] }],
+]
+const KNOWN_V2 = new Set(['stack', 'row', 'text', 'metric', 'chart', 'compare', 'steps', 'callout', 'options', 'confirm', 'list', 'keyValue', 'progress', 'table', 'actions', 'image', 'tabs', 'form', 'textField', 'select'])
+
+test('dshGo view: every pairing-card state stays within node/depth/size budgets and known components', (t) => {
+  const { core, def } = setupFake(t)
+  for (const [stateName, state] of CARD_STATES) {
+    core.invites = state.invites
+    core.outgoing = state.outgoing
+    for (const [capsName, caps] of ALL_CAPS) {
+      const view = def.view({}, caps)
+      const stats = viewStats(view)
+      const label = `${stateName}/${capsName}`
+      assert.ok(stats.nodes <= 120, `${label}: nodes ${stats.nodes} <= 120`)
+      assert.ok(stats.depth <= 8, `${label}: depth ${stats.depth} <= 8`)
+      assert.ok(Buffer.byteLength(JSON.stringify(view)) <= 32 * 1024, `${label}: bytes <= 32 KiB`)
+      const allowed = new Set(KNOWN_V2)
+      if ((caps.components || []).includes('dialog')) allowed.add('dialog')
+      if ((caps.components || []).includes('sheet')) allowed.add('sheet')
+      if ((caps.components || []).includes('modal')) allowed.add('modal')
+      for (const type of componentTypes(view)) assert.ok(allowed.has(type), `${label}: unknown component ${type}`)
+      // snapshot for this state stays within the data budget too
+      assert.ok(Buffer.byteLength(JSON.stringify(snapOf(def))) <= 32 * 1024, `${label}: snapshot <= 32 KiB`)
+    }
+  }
+})
+
+test('dshGo view: pending invite card asks to accept — no code shown, no code input', (t) => {
+  const { core, def } = setupFake(t)
+  core.invites = [INCOMING_PENDING]
+  for (const caps of [V2_CAPS, V1_CAPS, { ...V2_CAPS, locale: 'en' }]) {
+    const view = def.view({}, caps)
+    const text = JSON.stringify(view)
+    assert.ok(text.includes('acceptCard'), 'has an 同意 action')
+    assert.ok(text.includes('rejectCard'), 'has a 拒绝 action')
+    assert.equal(text.includes('dialInvite'), false, 'pending invite must not ask to type a code')
+    // the card label "本机配对码" (a text node) must not appear before accepting; the
+    // hint sentence may mention "本机配对码" generically, so check the node shape.
+    const cardTexts = []
+    const collect = (v) => { if (Array.isArray(v)) return v.forEach(collect); if (!v || typeof v !== 'object') return; if (v.type === 'text' && typeof v.text === 'string' && (v.text === '本机配对码' || v.text === 'Your pairing code')) cardTexts.push(v.text); for (const x of Object.values(v)) collect(x) }
+    collect(view)
+    assert.deepEqual(cardTexts, [], 'no local-code label before accepting')
+    assert.equal(text.includes('待处理邀请（点条目拒绝'), false, 'old reject-on-tap hint is gone')
+    assert.equal(text.includes('接受邀请'), false, 'old accept form is gone')
+    assert.equal(text.includes('data.form.inviteCode'), false, 'old type-their-code input is gone')
+  }
+  const zh = JSON.stringify(def.view({}, V2_CAPS))
+  assert.ok(zh.includes('同意'), 'zh mentions 同意')
+  assert.ok(zh.includes('6 位配对码'))
+  const en = JSON.stringify(def.view({}, { ...V2_CAPS, locale: 'en' }))
+  assert.ok(en.includes('Accept'))
+  // no ordering card rendered when there is no invite
+  core.invites = []
+  const none = JSON.stringify(def.view({}, V2_CAPS))
+  assert.equal(none.includes('acceptCard'), false)
+  assert.equal(none.includes('rejectCard'), false)
+})
+
+test('dshGo view: accepted incoming invite shows this device\'s code + waiting text, no input', (t) => {
+  const { core, def } = setupFake(t)
+  core.invites = [INCOMING_ACCEPTED]
+  for (const caps of [V2_CAPS, V1_CAPS]) {
+    const view = def.view({}, caps)
+    const text = JSON.stringify(view)
+    assert.ok(text.includes('data.pairing.card.code'), 'code is bound to the snapshot card (pairing.card.code)')
+    assert.equal(snapOf(def).pairing.card.code, '654321', 'snapshot carries the generated code')
+    assert.ok(text.includes('本机配对码'))
+    assert.ok(text.includes('已同意，等待对方输入配对码'))
+    assert.ok(text.includes('rejectCard'), 'has a reject button')
+    assert.equal(text.includes('acceptCard'), false, 'accept is not offered again on an accepted card')
+    assert.equal(text.includes('dialInvite'), false, 'the invited side never types a code')
+  }
+  const en = JSON.stringify(def.view({}, { ...V2_CAPS, locale: 'en' }))
+  assert.ok(en.includes('Your pairing code'))
+  assert.ok(en.includes('Accepted — waiting for them to enter your code'))
+})
+
+test('dshGo view: outgoing accepted invite renders the single-code form bound to data.form.dialCode', (t) => {
+  const { core, def } = setupFake(t)
+  core.outgoing = [OUTGOING_ACCEPTED]
+  for (const caps of [V2_CAPS, { ...V2_CAPS, locale: 'en' }]) {
+    const view = def.view({}, caps)
+    const text = JSON.stringify(view)
+    if (caps.locale === 'zh') assert.ok(text.includes('对方已同意，请输入配对码'), 'card says accepted and asks for the code')
+    else assert.ok(text.includes('Accepted — enter the pairing code shown on their screen'))
+    assert.ok(text.includes('data.form.dialCode'), 'input is bound to form.dialCode')
+    assert.ok(text.includes('"submit":"dialInvite"'), 'form submits dialInvite')
+    assert.ok(text.includes('cancelInvite'), 'can still cancel')
+    // locate the form node and make sure it has exactly one input field
+    const forms = []
+    const walk = (v) => {
+      if (Array.isArray(v)) { v.forEach(walk); return }
+      if (!v || typeof v !== 'object') return
+      if (v.type === 'form' && v.submit === 'dialInvite') forms.push(v)
+      for (const x of Object.values(v)) walk(x)
+    }
+    walk(view)
+    assert.equal(forms.length, 1, 'exactly one dialInvite form')
+    const inputs = forms[0].children.filter(c => c.type === 'textField')
+    assert.equal(inputs.length, 1)
+    assert.equal(inputs[0].bind, 'data.form.dialCode')
+    assert.equal(typeof inputs[0].placeholder, 'string')
+  }
+  const en = JSON.stringify(def.view({}, { ...V2_CAPS, locale: 'en' }))
+  assert.ok(en.includes('Accepted — enter the pairing code shown on their screen'))
+  // v1 has no inputs: text only, still says accepted + how to pair
+  const v1 = JSON.stringify(def.view({}, V1_CAPS))
+  assert.ok(v1.includes('对方已同意，请输入配对码'))
+  assert.equal(v1.includes('"type":"form"'), false, 'v1 view has no form')
+  assert.equal(v1.includes('dialInvite'), false, 'v1 view never uses a form')
+  assert.ok(v1.includes('cancelInvite'))
+})
+
+test('dshGo view: outgoing pending invite waits; no code form until accepted; legacy peer gets a hint', (t) => {
+  const { core, def } = setupFake(t)
+  core.outgoing = [OUTGOING_PENDING]
+  for (const caps of [V2_CAPS, V1_CAPS, { ...V2_CAPS, locale: 'en' }]) {
+    const text = JSON.stringify(def.view({}, caps))
+    assert.ok(text.includes('等待对方同意') || text.includes('Waiting for them to accept'), 'waiting text')
+    assert.equal(text.includes('dialInvite'), false, 'no code input while pending')
+    assert.equal(text.includes('data.form.dialCode'), false)
+    assert.ok(text.includes('cancelInvite'))
+    assert.equal(text.includes('较旧') || text.includes('Peer version is older'), false, 'no legacy hint for a current peer')
+  }
+  core.outgoing = [OUTGOING_PENDING_LEGACY]
+  for (const caps of [V2_CAPS, V1_CAPS, { ...V2_CAPS, locale: 'en' }]) {
+    const text = JSON.stringify(def.view({}, caps))
+    assert.ok(text.includes('较旧') || text.includes('Peer version is older'), 'legacy hint')
+    assert.equal(text.includes('dialInvite'), false, 'legacy pending peer: no code wait')
+  }
+  core.outgoing = [OUTGOING_ACCEPTED_LEGACY]
+  const text = JSON.stringify(def.view({}, V2_CAPS))
+  assert.ok(text.includes('较旧'), 'accepted legacy peer shows the old-version hint')
+})
+
+test('dshGo view: dialog/sheet/modal wrapper only when the app advertises it', (t) => {
+  const { core, def } = setupFake(t)
+  core.invites = [INCOMING_ACCEPTED]
+  // default (real) case: no dialog/sheet/modal in caps → card is an inline stack
+  const plain = def.view({}, V2_CAPS)
+  const plainText = JSON.stringify(plain)
+  assert.equal(plainText.includes('"type":"dialog"'), false)
+  assert.equal(plainText.includes('"type":"sheet"'), false)
+  assert.equal(plainText.includes('"type":"modal"'), false)
+  assert.ok(plainText.includes('"type":"stack"') && plainText.includes('data.pairing.card.code'))
+  for (const kind of ['dialog', 'sheet', 'modal']) {
+    const caps = { ...V2_CAPS, components: [...V2_CAPS.components, kind] }
+    const view = def.view({}, caps)
+    const text = JSON.stringify(view)
+    assert.ok(text.includes(`"type":"${kind}"`), `${kind} wrapper is used when advertised`)
+    assert.ok(text.includes('data.pairing.card.code'), 'card content stays inside the wrapper')
+    assert.equal(snapOf(def).pairing.card.code, '654321')
+  }
+  // v1 caps never get a dialog (not a v1 component) — caps without v2 tabs/forms
+  const v1 = def.view({}, { locale: 'zh', components: ['dialog', 'sheet', 'modal'] })
+  assert.equal(v1.v, 1)
+  assert.equal(v1.type, 'stack')
+  assert.equal(componentTypes(v1).has('dialog'), false, 'v1 view stays a stack')
+  assert.equal(JSON.stringify(v1).includes('data.pairing.card.code'), true, 'v1 still shows the code as text')
+})
+
+test('dshGo view: expired / burned code states show distinct notices', (t) => {
+  const { core, def } = setupFake(t)
+  core.state.lanPairState = 'expired'
+  const expired = JSON.stringify(def.view({}, V2_CAPS))
+  assert.ok(expired.includes('配对码已过期，请刷新'))
+  assert.equal(expired.includes('配对码已失效，请让对方重新生成'), false)
+  core.state.lanPairState = 'burned'
+  const burned = JSON.stringify(def.view({}, V2_CAPS))
+  assert.ok(burned.includes('配对码已失效，请让对方重新生成'))
+  assert.equal(burned.includes('配对码已过期，请刷新'), false)
+  const burnedEn = JSON.stringify(def.view({}, { ...V2_CAPS, locale: 'en' }))
+  assert.ok(burnedEn.includes('code invalidated'))
+  core.state.lanPairState = 'open'
+  const open = JSON.stringify(def.view({}, V2_CAPS))
+  assert.equal(open.includes('配对码已过期'), false)
+  assert.equal(open.includes('配对码已失效'), false)
+})
+
+// ── paste pairing URL (phone-camera QR path) ────────────────────────────────
+
+test('dshGo view: v2 always has a single-field paste-URL form (v1 read-only has none)', (t) => {
+  const { def } = setupFake(t)
+  for (const caps of [V2_CAPS, { ...V2_CAPS, locale: 'en' }]) {
+    const view = def.view({}, caps)
+    const text = JSON.stringify(view)
+    assert.ok(text.includes('pairPastedUrl'))
+    assert.ok(text.includes('data.form.pairUrl'))
+    assert.ok(text.includes('"placeholder":"http://192.168.1.5:8788/pair?..."'))
+    const forms = []
+    const walk = (v) => {
+      if (Array.isArray(v)) { v.forEach(walk); return }
+      if (!v || typeof v !== 'object') return
+      if (v.type === 'form' && v.submit === 'pairPastedUrl') forms.push(v)
+      for (const x of Object.values(v)) walk(x)
+    }
+    walk(view)
+    assert.equal(forms.length, 1)
+    const inputs = forms[0].children.filter(c => c.type === 'textField')
+    assert.equal(inputs.length, 1, 'single-field form')
+    assert.equal(inputs[0].bind, 'data.form.pairUrl')
+  }
+  const zh = JSON.stringify(def.view({}, V2_CAPS))
+  assert.ok(zh.includes('手机相机扫二维码后复制链接粘贴到这里'))
+  assert.ok(zh.includes('粘贴配对 URL'))
+  const en = JSON.stringify(def.view({}, { ...V2_CAPS, locale: 'en' }))
+  assert.ok(en.includes('After scanning the QR with the phone camera, copy the link and paste it here.'))
+  const v1 = JSON.stringify(def.view({}, V1_CAPS))
+  assert.equal(v1.includes('pairPastedUrl'), false)
+  assert.equal(v1.includes('data.form.'), false, 'v1 has no bindings to form drafts')
+})
+
+test('cardContainer / cardContainerType: inline stack by default, known wrapper only when advertised', () => {
+  const children = [{ type: 'text', text: 'x' }]
+  assert.equal(cardContainerType({}), '')
+  assert.equal(cardContainerType({ components: ['tabs', 'form', 'textField'] }), '')
+  assert.equal(cardContainerType({ components: ['sheet'] }), 'sheet')
+  assert.equal(cardContainerType({ components: ['dialog', 'sheet', 'modal'] }), 'dialog')
+  assert.deepEqual(cardContainer({ components: ['tabs'] }, 'T', children), { type: 'stack', children })
+  assert.deepEqual(cardContainer({ components: ['modal'] }, 'T', children), { type: 'modal', title: 'T', children })
+  // no invented component types
+  for (const kind of ['dialog', 'sheet', 'modal']) {
+    assert.equal(cardContainer({ components: [kind] }, 'T', children).type, kind)
+  }
+})
+
+test('dshGo view: pairing card is the first thing in the 配对 tab when an invite is active', (t) => {
+  const { core, def } = setupFake(t)
+  core.invites = [INCOMING_PENDING]
+  for (const caps of [V2_CAPS, V1_CAPS]) {
+    const view = def.view({}, caps)
+    const children = view.type === 'tabs' ? view.items[0].children : view.children
+    const text = JSON.stringify(view)
+    // the card's invite text and accept/reject buttons come before the address text
+    assert.ok(text.indexOf('acceptCard') < text.indexOf('data.addrText'), 'card precedes the address text')
+    assert.ok(text.indexOf('6 位配对码') < text.indexOf('data.addrText'), 'card prompt precedes the address text')
+    if (caps === V2_CAPS) assert.ok(JSON.stringify(children[0]).includes('acceptCard'), 'v2 pairing tab starts with the card stack')
+    else assert.ok(JSON.stringify(children[1]).includes('配对邀请'), 'v1 pairing tab starts with the invite card')
+  }
+})
+
+test('dshGo actions: pairPastedUrl parses http and pluribus URLs and dials pairViaLan', async (t) => {
+  const { core, def } = setupFake(t)
+  const form = (url) => ({ value: { values: { 'data.form.pairUrl': url } } })
+  const httpUrl = 'http://192.168.1.5:8788/pair?host=192.168.1.9&port=8788&code=123456&deviceId=p1'
+  const out = def.actions.pairPastedUrl({}, form(`  ${httpUrl}  `))
+  assert.ok(out.pending, 'pairPastedUrl is deferred')
+  const effects = [].concat(await out.result())
+  assert.deepEqual(core.calls.at(-1), { name: 'pairViaLan', args: [{ host: '192.168.1.9', port: 8788, code: '123456' }] })
+  assert.ok(effects.some(e => e.toast && e.toast === '配对成功'))
+  assert.ok(effects.some(e => e.patch && e.patch.form && e.patch.form.pairUrl === ''), 'clears the pasted draft')
+  assert.equal(effects.some(e => e.refresh), false)
+
+  // legacy pluribus:// form also works
+  const legacy = def.actions.pairPastedUrl({}, form('pluribus://pair?host=192.168.1.9&port=8788&code=222222'))
+  await legacy.result()
+  assert.deepEqual(core.calls.at(-1), { name: 'pairViaLan', args: [{ host: '192.168.1.9', port: 8788, code: '222222' }] })
+
+  // invalid URL → toast, no dial
+  const before = core.calls.length
+  const bad = def.actions.pairPastedUrl({}, form('https://example.com/not-pair'))
+  assert.ok(bad.toast && bad.toast.includes('不是有效的配对链接'))
+  assert.equal(bad.pending, undefined)
+  assert.equal(core.calls.length, before)
+
+  // URL without a code → toast explaining how to get a fresh QR
+  const noCode = def.actions.pairPastedUrl({}, form('http://192.168.1.9:8788/pair?host=192.168.1.9&port=8788'))
+  assert.ok(noCode.toast && noCode.toast.includes('没有配对码'))
+  assert.equal(core.calls.length, before)
+
+  // empty → toast
+  assert.ok(def.actions.pairPastedUrl({}, form('')).toast)
+  assert.equal(core.calls.length, before)
+})
+
+test('dshGo actions: pairPastedUrl / pairManual report the specific core.lastPairFailure reason', async (t) => {
+  const { core, def } = setupFake(t)
+  core.pairViaLan = async () => { core.lastPairFailure = { reason: 'code-burned', message: '配对码已失效，请让对方重新生成' }; return false }
+  const out = def.actions.pairPastedUrl({}, { value: { values: { 'data.form.pairUrl': 'http://192.168.1.9:8788/pair?host=192.168.1.9&port=8788&code=111111' } } })
+  const effects = [].concat(await out.result())
+  assert.ok(effects.some(e => e.toast && e.toast.includes('已失效')))
+  core.pairViaLan = async () => { core.lastPairFailure = { reason: 'code-mismatch', message: '配对码不正确' }; return false }
+  const manual = def.actions.pairManual({}, { value: { values: { 'data.form.host': '192.168.1.9', 'data.form.port': '8788', 'data.form.code': '000000' } } })
+  const eff2 = [].concat(await manual.result())
+  assert.ok(eff2.some(e => e.toast && e.toast.includes('不正确')))
+  // no lastPairFailure → generic failure text
+  core.lastPairFailure = null
+  core.pairViaLan = async () => false
+  const manual2 = def.actions.pairManual({}, { value: { values: { 'data.form.host': '192.168.1.9', 'data.form.port': '8788', 'data.form.code': '000000' } } })
+  const eff3 = [].concat(await manual2.result())
+  assert.ok(eff3.some(e => e.toast && e.toast.includes('失败')))
+})
+
+// ── dialInvite (inviter types the code the accepted device shows) ────────────
+
+test('dshGo actions: dialInvite sends the typed code to pairWithInvite', async (t) => {
+  const { core, def } = setupFake(t)
+  core.outgoing = [OUTGOING_ACCEPTED]
+  const out = def.actions.dialInvite({}, { value: { values: { 'data.form.dialCode': ' 123456 ' } } })
+  assert.ok(out.pending, 'dialInvite is deferred')
+  const effects = [].concat(await out.result())
+  assert.deepEqual(core.calls.at(-1), { name: 'pairWithInvite', args: [{ inviteId: 'o1', code: '123456' }] })
+  assert.ok(effects.some(e => e.toast === '配对成功'))
+  assert.ok(effects.some(e => e.patch && e.patch.form && e.patch.form.dialCode === ''), 'clears the code draft after success')
+  assert.equal(effects.some(e => e.refresh), false, 'deferred effects never carry refresh')
+
+  // the invite id can also be passed explicitly (e.g. via an action arg)
+  const explicit = def.actions.dialInvite({}, { value: { inviteId: 'o9', values: { 'data.form.dialCode': '123456' } } })
+  await explicit.result()
+  assert.deepEqual(core.calls.at(-1), { name: 'pairWithInvite', args: [{ inviteId: 'o9', code: '123456' }] })
+
+  // empty code → toast, no core call
+  const before = core.calls.length
+  const empty = def.actions.dialInvite({}, { value: { values: { 'data.form.dialCode': '   ' } } })
+  assert.ok(empty.toast && empty.toast.includes('请填写'))
+  assert.equal(core.calls.length, before)
+  // accepted invite missing → toast, no core call
+  core.outgoing = [OUTGOING_PENDING]
+  const noInvite = def.actions.dialInvite({}, { value: { values: { 'data.form.dialCode': '123456' } } })
+  assert.ok(noInvite.toast)
+  assert.equal(core.calls.length, before)
+})
+
+test('dshGo actions: dialInvite maps every pairWithInvite failure reason to a specific toast', async (t) => {
+  const { core, def } = setupFake(t)
+  core.outgoing = [OUTGOING_ACCEPTED]
+  const cases = [
+    ['code-burned', '已失效'],
+    ['code-expired', '已过期'],
+    ['code-mismatch', '不正确'],
+    ['no-code-open', '尚未生成配对码'],
+    ['timeout', '超时'],
+    ['unreachable', '无法连接'],
+    ['blocked', '拉黑'],
+    ['not-accepted', '尚未同意'],
+  ]
+  for (const [reason, needle] of cases) {
+    core.pairWithInvite = async () => ({ ok: false, reason, error: `core says ${reason}` })
+    const out = def.actions.dialInvite({}, { value: { values: { 'data.form.dialCode': '123456' } } })
+    const effects = [].concat(await out.result())
+    const toast = effects.find(e => e.toast)
+    assert.ok(toast, `${reason}: toast returned`)
+    assert.ok(toast.toast.includes(needle), `${reason}: "${toast.toast}" should include "${needle}"`)
+    assert.ok(toast.toast.length <= 40, `${reason}: toast clipped`)
+    assert.equal(effects.some(e => e.patch), false, `${reason}: draft is kept so the user can retry`)
+  }
+  // error text (Chinese) from core is preferred when there is no mapped reason
+  core.pairWithInvite = async () => ({ ok: false, reason: 'weird-new-reason', error: '对方设备忙' })
+  const effects = [].concat(await def.actions.dialInvite({}, { value: { values: { 'data.form.dialCode': '123456' } } }).result())
+  assert.ok(effects.some(e => e.toast && e.toast.includes('对方设备忙')))
+  // thrown core error → generic failure toast, not a throw
+  core.pairWithInvite = async () => { throw new Error('boom') }
+  const thrown = [].concat(await def.actions.dialInvite({}, { value: { values: { 'data.form.dialCode': '123456' } } }).result())
+  assert.ok(thrown.some(e => e.toast && e.toast.includes('失败')))
+})
+
+test('dshGo actions: cancelInvite calls cancelOutgoingInvite and refuses without an id', (t) => {
+  const { core, def } = setupFake(t)
+  const out = def.actions.cancelInvite({}, { value: { inviteId: 'o1' } })
+  assert.equal(out.refresh, true)
+  assert.deepEqual(core.calls.at(-1), { name: 'cancelOutgoingInvite', args: [{ inviteId: 'o1' }] })
+  // no event arg → resolves the active outgoing card
+  core.outgoing = [OUTGOING_PENDING]
+  const card = def.actions.cancelInvite({}, {})
+  assert.equal(card.refresh, true)
+  assert.deepEqual(core.calls.at(-1), { name: 'cancelOutgoingInvite', args: [{ inviteId: 'o1' }] })
+  // nothing to cancel → toast, no call
+  core.outgoing = []
+  const before = core.calls.length
+  assert.ok(def.actions.cancelInvite({}, {}).toast)
+  assert.equal(core.calls.length, before)
+})
+
+test('dshGo actions: invitePair handles legacy peers, null results and thrown errors', (t) => {
+  const { core, def } = setupFake(t)
+  core.invitePair = () => ({ inviteId: 'inv-1', delivered: true, legacy: true })
+  const legacy = def.actions.invitePair({}, { value: { deviceId: 'p1' } })
+  assert.ok(legacy.toast.includes('较旧'), 'legacy peer gets the old-version hint instead of waiting')
+  assert.equal(legacy.refresh, true)
+
+  core.invitePair = () => null
+  const nulled = def.actions.invitePair({}, { value: { deviceId: 'p1' } })
+  assert.ok(nulled.toast.includes('未送达'), 'a null result is not reported as sent')
+  assert.equal(nulled.toast.includes('已发送'), false)
+
+  core.invitePair = () => ({ inviteId: 'inv-2', delivered: false, legacy: false })
+  const undelivered = def.actions.invitePair({}, { value: { deviceId: 'p1' } })
+  assert.ok(undelivered.toast.includes('未送达'))
+
+  core.invitePair = () => { throw new Error('invite not delivered') }
+  const thrown = def.actions.invitePair({}, { value: { deviceId: 'p1' } })
+  assert.ok(thrown.toast.includes('未送达'))
+  assert.equal(thrown.toast.includes('已发送'), false)
+
+  // missing device id → toast, no call
+  const before = core.calls.length
+  assert.ok(def.actions.invitePair({}, {}).toast)
+  assert.equal(core.calls.length, before)
+})
+
+// ── arrival: open the panel when an invite first needs attention ─────────────
+
+test('dshGo: openPanelEffect is the manifest-shaped open effect', async (t) => {
+  const { onCalls } = setupFake(t)
+  assert.deepEqual(openPanelEffect(), { type: 'open', page: 'panel:pluribus' })
+  assert.equal(onCalls.length, 1)
+  assert.equal(onCalls[0].id, 'pluribus-open')
+  assert.deepEqual(await onCalls[0].handler({}, { surface: 'composer.actions', id: 'pluribus-open' }), { type: 'open', page: 'panel:pluribus' })
+})
+
+test('dshGo: an incoming invite triggers the open effect (via bridge.open when available)', async (t) => {
+  const { core, def, opened } = setupFake(t)
+  assert.equal(opened.length, 0)
+  core.invites = [INCOMING_PENDING]
+  core.emitEvent()
+  await waitTick()
+  assert.equal(opened.length, 1, 'arrival attempts the open effect once')
+  assert.deepEqual(opened[0], { type: 'open', page: 'panel:pluribus' })
+  // repeated events for the same pending invite do not re-open on every tick
+  core.emitEvent()
+  core.emitEvent()
+  await waitTick()
+  assert.equal(opened.length, 1, 'no duplicate open for the same invite state')
+  // accept transition (pending → accepted) is a new state that raises the panel once
+  core.invites = [INCOMING_ACCEPTED]
+  core.emitEvent()
+  await waitTick()
+  assert.equal(opened.length, 2)
+  // the card prefers accepted invites, so a new pending invite stays quiet until
+  // it is accepted; once accepted it is the newest accepted → open again
+  core.invites = [INCOMING_ACCEPTED, { ...INCOMING_PENDING, inviteId: 'i2', from: { deviceId: 'p2', name: 'Second' } }]
+  core.emitEvent()
+  await waitTick()
+  assert.equal(opened.length, 2, 'accepted card still active → no repeat open for a queued pending invite')
+  core.invites = [INCOMING_ACCEPTED, { ...INCOMING_ACCEPTED, inviteId: 'i2', from: { deviceId: 'p2', name: 'Second' } }]
+  core.emitEvent()
+  await waitTick()
+  assert.equal(opened.length, 3, 'newly accepted second invite raises the panel once')
+})
+
+test('dshGo: an outgoing invite being accepted also raises the panel', async (t) => {
+  const { core, opened } = setupFake(t)
+  core.outgoing = [OUTGOING_PENDING]
+  core.emitEvent()
+  await waitTick()
+  assert.equal(opened.length, 0, 'merely waiting for accept does not steal focus')
+  core.outgoing = [OUTGOING_ACCEPTED]
+  core.emitEvent()
+  await waitTick()
+  assert.equal(opened.length, 1, 'accepted outgoing invite asks for attention')
+  assert.deepEqual(opened[0], { type: 'open', page: 'panel:pluribus' })
+  core.outgoing = []
+  core.emitEvent()
+  await waitTick()
+  core.outgoing = [OUTGOING_ACCEPTED]
+  core.emitEvent()
+  await waitTick()
+  assert.equal(opened.length, 2, 'a new accepted invite later on raises again')
+})
+
+test('dshGo: an already-live invite at registration is treated as an arrival', async (t) => {
+  const core = fakeCore()
+  core.invites = [INCOMING_PENDING]
+  const opened = []
+  const calls = []
+  const bridge = { panel(id, def) { calls.push({ id, def }) }, on() {}, open(effect) { opened.push(effect) } }
+  registerDshGo({ inject(names, cb) { cb({ dshGo: bridge }) }, logger: { warn() {} } }, core)
+  assert.deepEqual(opened, [{ type: 'open', page: 'panel:pluribus' }])
+})
+
+test('dshGo: without an open API the arrival falls back to refresh(id) (best effort, no throw)', async (t) => {
+  const { core, refreshed } = setupFake(t, { open: undefined })
+  // remove the fake bridge.open so only refresh exists, like today's documented bridge
+  const core2 = fakeCore()
+  const refreshed2 = []
+  const calls = []
+  const bridge = { panel(id, def) { calls.push({ id, def }) }, on() {}, refresh(id) { refreshed2.push(id) } }
+  registerDshGo({ inject(names, cb) { cb({ dshGo: bridge }) }, logger: { warn() {} } }, core2)
+  core2.invites = [INCOMING_PENDING]
+  core2.emitEvent()
+  // Arrival falls back to refresh through the coalesced refreshView timer (two 0ms hops).
+  assert.equal(await waitUntil(() => refreshed2.length > 0), true, 'refresh is the documented fallback when a bridge has no open API')
+  assert.deepEqual(refreshed2, ['pluribus'])
+  assert.equal(refreshed.length, 0, 'the first fake bridge (with open()) is unrelated to this core')
+  assert.equal(core.invites.length, 0)
+})
+
+test('dshGo: arrival uses bridge.emit(ACTION_ID, effect) if a bridge exposes emit instead of open', async (t) => {
+  const { core, emitted, opened } = setupFake(t, { open: undefined })
+  core.invites = [INCOMING_PENDING]
+  core.emitEvent()
+  await waitTick()
+  assert.equal(opened.length, 0)
+  assert.deepEqual(emitted, [{ id: 'pluribus-open', effect: { type: 'open', page: 'panel:pluribus' } }])
+})
+
+test('dshGo: an invite arriving via the data() path also triggers the open effect (no core event)', async (t) => {
+  const { core, def, opened } = setupFake(t)
+  core.invites = [INCOMING_PENDING]
+  const cancel = def.data({}, () => {})
+  assert.equal(opened.length, 1, 'data() sees the invite and opens the panel')
+  cancel()
+})
+
+test('dshGo: a throwing bridge.open does not break pushes and falls back to refresh', async (t) => {
+  const { core, def, refreshed } = setupFake(t, { open() { throw new Error('nope') } })
+  core.invites = [INCOMING_PENDING]
+  core.emitEvent()
+  assert.equal(await waitUntil(() => refreshed.includes('pluribus')), true, 'throwing open() falls back to refresh')
+  // and the snapshot still flows (no exception escapes)
+  const snap = snapOf(def)
+  assert.equal(snap.pairing.card.kind, 'incoming')
+})
+
+test('dshGo: a state change from a core event asks the bridge to re-fetch the view (refresh) once', async (t) => {
+  const { core, def, refreshed } = setupFake(t)
+  // initial data() primes the shape key (no refresh needed: the app just fetched the view)
+  const cancel = def.data({}, () => {})
+  assert.deepEqual(refreshed, [], 'priming data() does not trigger a refresh')
+
+  // UDP pair.accept arrives: outgoing pending → accepted changes the view TREE (form appears)
+  core.outgoing = [OUTGOING_PENDING]
+  core.emitEvent()
+  assert.equal(await waitUntil(() => refreshed.length >= 1), true, 'pending outgoing card requires a view re-fetch')
+  await waitTick()
+  assert.deepEqual(refreshed, ['pluribus'], 'exactly one refresh for the pending outgoing card')
+  core.emitEvent()
+  await waitTick()
+  assert.deepEqual(refreshed, ['pluribus'], 'same shape → no duplicate refresh')
+
+  core.outgoing = [OUTGOING_ACCEPTED]
+  core.emitEvent()
+  assert.equal(await waitUntil(() => refreshed.length >= 2), true, 'accepted card (code form) triggers one more re-fetch')
+  await waitTick()
+  assert.deepEqual(refreshed, ['pluribus', 'pluribus'], 'exactly two refreshes after accepted card')
+
+  // incoming invite arrives → pending card appears → re-fetch again
+  core.outgoing = []
+  core.invites = [INCOMING_PENDING]
+  core.emitEvent()
+  assert.equal(await waitUntil(() => refreshed.length >= 3), true, 'incoming pending card re-fetches the view')
+  await waitTick()
+  assert.equal(refreshed.length, 3)
+  // accept tap from the card already refreshes too (and push() from a tap is harmless)
+  await def.actions.acceptCard({}, {}).result()
+  assert.equal(await waitUntil(() => refreshed.length >= 4), true, 'accept tap refreshes the view')
+  await waitTick()
+  assert.equal(refreshed.length, 4)
+
+  // no state change → data emits (draft typing etc.) do not spam refresh
+  core.emitEvent()
+  await waitTick()
+  assert.equal(refreshed.length, 5 - 1, 'no extra refresh for an unchanged shape')
+  cancel()
+})
+
+test('dshGo: expired/burned code state also refreshes the view when it changes', async (t) => {
+  const { core, def, refreshed } = setupFake(t)
+  const cancel = def.data({}, () => {})
+  core.state.lanPairState = 'expired'
+  core.emitEvent()
+  assert.equal(await waitUntil(() => refreshed.includes('pluribus')), true)
+  await waitTick()
+  assert.deepEqual(refreshed, ['pluribus'])
+  cancel()
 })

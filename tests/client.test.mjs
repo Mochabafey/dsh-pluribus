@@ -242,6 +242,13 @@ function createMockHost(overrides = {}) {
     groups: [{ id: 'group-fe', name: '前端组', memberDeviceIds: ['dev-self', 'peer-1'], createdBy: 'dev-self', updatedAt: 1, rev: 1 }],
     discovered: [{ deviceId: 'peer-9', name: 'Linux Box', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.50.62'], lastSeen: Date.now() - 2000 }],
     pendingInvites: [],
+    outgoingInvites: [],
+    pairFailure: null,
+    lastPairRejection: null,
+    pairCode: '222222',
+    pairCodeCalls: [],
+    pairRespondCalls: [],
+    pairDialCalls: [],
     blocked: [],
     reads: {},
     ...overrides,
@@ -259,17 +266,54 @@ function createMockHost(overrides = {}) {
       case 'events.poll':
         return {
           status: db.status, rooms: db.rooms, peers: db.peers, bindings: db.bindings, tasks: db.tasks,
-          groups: db.groups, discovered: db.discovered, pendingInvites: db.pendingInvites, blocked: db.blocked, reads: db.reads,
+          groups: db.groups, discovered: db.discovered, pendingInvites: db.pendingInvites,
+          outgoingInvites: db.outgoingInvites, pairFailure: db.pairFailure, lastPairRejection: db.lastPairRejection,
+          blocked: db.blocked, reads: db.reads,
         }
       case 'discovery.list': return db.discovered
       case 'pair.invites': return db.pendingInvites
+      case 'pair.outgoing': return db.outgoingInvites
       case 'pair.invite': {
         const id = 'inv-' + (calls.filter(c => c.method === 'pair.invite').length + 1)
-        return { inviteId: id }
+        const target = (db.discovered || []).find(d => d.deviceId === payload.deviceId) || {}
+        const legacy = db.inviteLegacy === true || target.pairFlow === 'legacy'
+        if (db.inviteUndelivered === true) throw new Error('invite not delivered')
+        const invite = {
+          inviteId: id, to: { deviceId: payload.deviceId, name: target.name || payload.deviceId, host: target.lanAddrs?.[0] || '', port: target.lanPort || 0, lanPort: target.lanPort || 0, lanAddrs: target.lanAddrs || [] },
+          status: 'pending', expiresAt: Date.now() + 600000, createdAt: Date.now(), legacy,
+        }
+        db.outgoingInvites = [...(db.outgoingInvites || []), invite]
+        return { inviteId: id, delivered: true, legacy }
       }
       case 'pair.respond': {
-        if (payload.accept && payload.code !== '111111') return { ok: false, error: 'pairing failed: wrong code' }
-        db.pendingInvites = db.pendingInvites.filter(i => i.inviteId !== payload.inviteId)
+        db.pairRespondCalls.push(payload)
+        const inv = db.pendingInvites.find(i => i.inviteId === payload.inviteId)
+        if (!inv) return { ok: false, reason: 'invite-missing', error: 'invite not found or expired' }
+        if (!payload.accept) {
+          db.pendingInvites = db.pendingInvites.filter(i => i.inviteId !== payload.inviteId)
+          return { ok: true, delivered: true }
+        }
+        const code = '333333'
+        db.pendingInvites = db.pendingInvites.map(i => i.inviteId === payload.inviteId ? { ...i, status: 'accepted', code } : i)
+        return {
+          ok: true, code, endpoints: ['192.168.50.174:8788'], expiresAt: Date.now() + 600000,
+          uri: 'http://192.168.50.174:8788/pair?host=192.168.50.174&port=8788&code=' + code + '&deviceId=dev-self',
+        }
+      }
+      case 'pair.dial': {
+        db.pairDialCalls.push(payload)
+        const inv = (db.outgoingInvites || []).find(i => i.inviteId === payload.inviteId)
+        if (!inv) return { ok: false, reason: 'invite-missing', error: 'invite not found or expired' }
+        if (inv.status !== 'accepted') return { ok: false, reason: 'not-accepted', error: 'waiting for the other device to accept' }
+        if (payload.code === '111111') {
+          db.outgoingInvites = db.outgoingInvites.filter(i => i.inviteId !== payload.inviteId)
+          return { ok: true, deviceId: inv.to?.deviceId || 'peer-9' }
+        }
+        if (payload.code === '222222') return { ok: false, reason: 'code-burned', error: '配对码已失效，请让对方重新生成' }
+        return { ok: false, reason: 'code-mismatch', error: '配对码不正确' }
+      }
+      case 'pair.cancel': {
+        db.outgoingInvites = (db.outgoingInvites || []).filter(i => i.inviteId !== payload.inviteId)
         return { ok: true }
       }
       case 'room.messages':
@@ -356,12 +400,34 @@ function createMockHost(overrides = {}) {
         db.groups = db.groups.filter(x => x.id !== payload.groupId)
         return { ok: true }
       }
-      case 'lan.pairCode': return {
-        code: '222222', host: '192.168.50.174', port: 8788, deviceId: 'dev-self',
-        expiresAt: Date.now() + 600000, endpoints: ['192.168.50.174:8788', '10.0.0.5:8788'],
-        uri: 'pluribus://pair?host=192.168.50.174&port=8788&code=222222&deviceId=dev-self',
+      case 'lan.pairCode': {
+        db.pairCodeCalls.push(payload || {})
+        if (payload && payload.force) db.pairCode = db.pairCode === '222222' ? '444444' : '222222'
+        const st = db.status || {}
+        if (db.pairCodeState && db.pairCodeState !== 'open') {
+          return {
+            code: '', host: '', port: 0, deviceId: st.deviceId || 'dev-self', state: db.pairCodeState,
+            expiresAt: 0, endpoints: [], uri: '', pluribusUri: '',
+          }
+        }
+        const code = db.pairCode
+        const addrs = Array.isArray(st.lanAddrs) ? st.lanAddrs : []
+        const port = Number(st.lanPort) || 0
+        const host = addrs[0] || ''
+        const endpoints = port ? addrs.map(a => `${a}:${port}`) : []
+        const open = Boolean(host && port)
+        const base = { code: open ? code : '', host, port, deviceId: st.deviceId || 'dev-self', state: open ? 'open' : 'none', expiresAt: open ? Date.now() + 600000 : 0, endpoints }
+        return {
+          ...base,
+          uri: open ? 'http://' + host + ':' + port + '/pair?host=' + host + '&port=' + port + '&code=' + code + '&deviceId=' + (st.deviceId || 'dev-self') : '',
+          pluribusUri: open ? 'pluribus://pair?host=' + host + '&port=' + port + '&code=' + code + '&deviceId=' + (st.deviceId || 'dev-self') : '',
+        }
       }
-      case 'lan.pair': return payload.code === '111111'
+      case 'lan.pair': {
+        if (payload.code === '111111') { db.pairFailure = null; return true }
+        db.pairFailure = { reason: 'code-mismatch', message: '配对码不正确', at: Date.now() }
+        return false
+      }
       case 'device.updateCard':
         db.status.deviceName = payload.name
         return db.status
@@ -401,7 +467,7 @@ const T = (dicts) => (key, params) => {
 }
 
 /** Load the bundle with the hook runtime's React so hooks are stateful. */
-function mountSlot(slotName, { rpc, sessionId = 'sess-1', extraProps = {}, service, registered: given } = {}) {
+function mountSlot(slotName, { rpc, sessionId = 'sess-1', extraProps = {}, service, registered: given, beforeMount } = {}) {
   // The hook runtime needs the bundle's React and vice versa: the proxy reads
   // the runtime once the factory has closed over it.
   let rt = null
@@ -413,6 +479,7 @@ function mountSlot(slotName, { rpc, sessionId = 'sess-1', extraProps = {}, servi
     useRef: (v) => rt.react.useRef(v),
   }
   const { exports, windowListeners } = loadBundle(proxy)
+  if (typeof beforeMount === 'function') beforeMount(exports)
   const { registered, dicts } = applyPlugin(exports, { rpc, service })
   const slot = registered.find(r => r.name === slotName)
   assert.ok(slot, `${slotName} registered`)
@@ -1336,97 +1403,272 @@ test('TaskDock renders nothing without pending/active/waiting tasks and scopes a
   assert.deepEqual(plain(dockTasks(null).pending), [])
 })
 
-// ================================================================ pairing request overlay (0.7)
+// ================================================================ pairing request overlay (two modes, one code side)
 
-test('PairRequestOverlay: shows inviter info + local code + other-code input; success auto-dismisses', async () => {
-  const pendingInvites = [{
-    inviteId: 'inv-1', from: { deviceId: 'peer-9', name: 'Linux Box', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.50.62'] },
-    expiresAt: Date.now() + 60000,
-  }]
-  const mock = createMockHost({ pendingInvites })
+const makeIncoming = (over = {}) => ({
+  inviteId: 'inv-1', from: { deviceId: 'peer-9', name: 'Linux Box', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.50.62'] },
+  expiresAt: Date.now() + 60000, status: 'pending', flow: 'inviter-codes', ...over,
+})
+const makeOutgoing = (over = {}) => ({
+  inviteId: 'out-1', to: { deviceId: 'peer-9', name: 'Linux Box', host: '192.168.50.62', port: 8788, lanPort: 8788, lanAddrs: ['192.168.50.62'] },
+  status: 'pending', expiresAt: Date.now() + 60000, createdAt: Date.now(), legacy: false, ...over,
+})
+
+test('PairRequestOverlay (invitee): pending invite shows 同意/拒绝 ONLY — no code input, no local code before accept', async () => {
+  const mock = createMockHost({ pendingInvites: [makeIncoming()] })
   const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
   try {
-    let tree = await rt.settle(30)
+    const tree = await rt.settle(30)
     const text = textOf(tree)
     assert.ok(text.includes('同乐者配对请求'), 'dialog title')
     assert.ok(text.includes('Linux Box'), 'inviter name')
     assert.ok(text.includes('linux'), 'platform')
     assert.ok(text.includes('192.168.50.62:8788'), 'inviter endpoint')
-    assert.ok(text.includes('我的配对码'), 'local pairing code label')
-    assert.ok(text.includes('222222'), 'local code generated via lan.pairCode')
-    assert.ok(text.includes('对方配对码'), 'other-code input label')
-    assert.ok(mock.calls.some(c => c.method === 'lan.pairCode'), 'local code requested from Host')
-    const input = findAll(tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-input'))[0]
-    assert.ok(input, 'other-code input')
-    input.props.onChange({ target: { value: '111111' } })
-    tree = await rt.settle()
-    const accept = buttonsByText(tree, '确认配对')[0]
-    assert.ok(accept, 'confirm button')
-    assert.equal(accept.props.disabled, false)
-    accept.props.onClick()
-    await rt.settle(40)
-    const call = mock.calls.find(c => c.method === 'pair.respond')
-    assert.ok(call, 'pair.respond called')
-    assert.deepEqual(plain(call.payload), { inviteId: 'inv-1', code: '111111', accept: true }, 'UI sends the OTHER device\'s code')
-    assert.equal(rt.tree, null, 'dialog auto-dismissed on success')
-    assert.ok(textOf(rt.tree || { props: { children: [] } }) === '' || rt.tree === null)
+    assert.ok(text.includes('同意') && text.includes('拒绝'), 'only agree/reject actions')
+    assert.equal(findAll(tree, n => n.type === 'input').length, 0, 'NO code input on the invited side')
+    assert.ok(!text.includes('222222'), 'no local code shown before agreeing')
+    assert.ok(!text.includes('333333'), 'no code shown before agreeing')
+    assert.equal(mock.calls.some(c => c.method === 'lan.pairCode'), false, 'lan.pairCode never called by the invitee overlay')
+    assert.equal(mock.calls.some(c => c.method === 'pair.respond'), false, 'nothing sent before a click')
+    assert.equal(findAll(tree, n => n.type === 'button' && n.props.disabled === true).length, 0, 'buttons enabled')
   } finally { rt.unmount() }
 })
 
-test('PairRequestOverlay: wrong code keeps the dialog open and retryable, then succeeds', async () => {
-  const pendingInvites = [{ inviteId: 'inv-1', from: { deviceId: 'peer-9', name: 'Linux Box', lanPort: 8788, lanAddrs: ['192.168.50.62'] }, expiresAt: Date.now() + 60000 }]
-  const mock = createMockHost({ pendingInvites })
+test('PairRequestOverlay (invitee): 同意 → pair.respond {inviteId, accept:true} WITHOUT code; dialog stays open and shows the returned code + waiting text', async () => {
+  const mock = createMockHost({ pendingInvites: [makeIncoming()] })
+  const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
+  try {
+    let tree = await rt.settle(30)
+    buttonsByText(tree, '同意')[0].props.onClick()
+    await rt.settle(40)
+    const call = mock.calls.find(c => c.method === 'pair.respond')
+    assert.ok(call, 'pair.respond called')
+    assert.deepEqual(plain(call.payload), { inviteId: 'inv-1', accept: true }, 'exactly {inviteId, accept} — no code field ever sent')
+    assert.ok(rt.tree !== null, 'dialog does NOT auto-dismiss after agreeing')
+    const text = textOf(rt.tree)
+    assert.ok(text.includes('333333'), 'returned 6-digit code shown')
+    assert.ok(text.includes('已同意，等待对方输入配对码'), 'waiting text')
+    assert.ok(text.includes('Linux Box'), 'target name kept')
+    assert.ok(text.includes('关闭') && text.includes('拒绝'), 'close / reject still available')
+    assert.equal(findAll(rt.tree, n => n.type === 'input').length, 0, 'still no code input on the invitee side')
+  } finally { rt.unmount() }
+})
+
+test('PairRequestOverlay (invitee): accepted invite from a poll snapshot keeps showing its code; 拒绝 → pair.respond accept:false and closes', async () => {
+  const mock = createMockHost({ pendingInvites: [makeIncoming({ status: 'accepted', code: '654321' })] })
+  const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
+  try {
+    let tree = await rt.settle(30)
+    let text = textOf(tree)
+    assert.ok(text.includes('654321'), 'accepted invite code from the poll is shown')
+    assert.ok(text.includes('已同意，等待对方输入配对码'), 'waiting text')
+    assert.equal(findAll(tree, n => n.type === 'input').length, 0, 'no code input')
+    buttonsByText(tree, '拒绝')[0].props.onClick()
+    await rt.settle(30)
+    const call = mock.calls.find(c => c.method === 'pair.respond')
+    assert.deepEqual(plain(call.payload), { inviteId: 'inv-1', accept: false }, 'reject payload has no code')
+    assert.equal(rt.tree, null, 'dialog dismissed after rejecting')
+  } finally { rt.unmount() }
+})
+
+test('PairRequestOverlay (invitee): 拒绝 on a pending invite closes and shows the next pending invite behind it', async () => {
+  const mock = createMockHost({ pendingInvites: [makeIncoming(), makeIncoming({ inviteId: 'inv-2', from: { deviceId: 'peer-10', name: 'Second Box', lanPort: 8788, lanAddrs: ['192.168.50.70'] } })] })
+  const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
+  try {
+    let tree = await rt.settle(30)
+    assert.ok(textOf(tree).includes('Linux Box'))
+    buttonsByText(tree, '拒绝')[0].props.onClick()
+    await rt.settle(40)
+    assert.deepEqual(plain(mock.calls.find(c => c.method === 'pair.respond').payload), { inviteId: 'inv-1', accept: false })
+    assert.ok(rt.tree !== null, 'next invite keeps the dialog open')
+    assert.ok(textOf(rt.tree).includes('Second Box'), 'newer pending invite shown next')
+  } finally { rt.unmount() }
+})
+
+test('PairRequestOverlay (invitee): 同意 failure keeps the dialog open with the backend error', async () => {
+  const mock = createMockHost({ pendingInvites: [makeIncoming()] })
+  const baseRpc = mock.rpc
+  const rpc = async (api, ep, body) => {
+    if (body.method === 'pair.respond') return { ok: true, value: { ok: false, reason: 'undelivered', error: 'pair accept not delivered' } }
+    return baseRpc(api, ep, body)
+  }
+  const rt = mountSlot('shell.overlay', { rpc })
+  try {
+    const tree = await rt.settle(30)
+    buttonsByText(tree, '同意')[0].props.onClick()
+    await rt.settle(30)
+    assert.ok(rt.tree !== null, 'stays open on failure')
+    const text = textOf(rt.tree)
+    assert.ok(text.includes('邀请未送达'), 'mapped undelivered text shown')
+    assert.ok(text.includes('同意'), 'agree button still available for retry')
+  } finally { rt.unmount() }
+})
+
+test('PairRequestOverlay (invitee): an expired invite shows 邀请已过期 and can be closed', async () => {
+  const mock = createMockHost({ pendingInvites: [makeIncoming({ expiresAt: Date.now() - 1000 })] })
+  const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
+  try {
+    const tree = await rt.settle(30)
+    const text = textOf(tree)
+    assert.ok(text.includes('邀请已过期'), 'expired notice shown')
+    const close = buttonsByText(tree, '关闭')[0]
+    assert.ok(close, 'close button available')
+    close.props.onClick()
+    await rt.settle(20)
+    assert.equal(rt.tree, null, 'closed')
+  } finally { rt.unmount() }
+})
+
+test('PairRequestOverlay (inviter): outgoing pending opens immediately, shows 等待对方同意…, code input disabled and no pair.dial before accept', async () => {
+  const mock = createMockHost({ outgoingInvites: [makeOutgoing()] })
+  const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
+  try {
+    const tree = await rt.settle(30)
+    const text = textOf(tree)
+    assert.ok(text.includes('Linux Box'), 'target name')
+    assert.ok(text.includes('等待对方同意…'), 'pending status text')
+    const input = findAll(tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-input'))[0]
+    assert.ok(input, 'code input visible')
+    assert.equal(input.props.disabled, true, 'input disabled until accepted')
+    const pair = buttonsByText(tree, '配对')[0]
+    assert.ok(pair, 'pair button rendered')
+    assert.equal(pair.props.disabled, true, 'cannot submit before accepted')
+    pair.props.onClick()
+    await rt.settle(20)
+    assert.equal(mock.calls.some(c => c.method === 'pair.dial'), false, 'pair.dial never called while pending')
+    assert.ok(rt.tree !== null, 'dialog stays open')
+    const cancel = buttonsByText(tree, '取消')[0]
+    cancel.props.onClick()
+    await rt.settle(30)
+    assert.deepEqual(plain(mock.calls.find(c => c.method === 'pair.cancel').payload), { inviteId: 'out-1' })
+    assert.equal(rt.tree, null, 'dismissed after cancel')
+  } finally { rt.unmount() }
+})
+
+test('PairRequestOverlay (inviter): accepted → hint + input + 配对 → pair.dial {inviteId, code}; success closes', async () => {
+  const mock = createMockHost({ outgoingInvites: [makeOutgoing({ status: 'accepted' })] })
+  const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
+  try {
+    let tree = await rt.settle(30)
+    assert.ok(textOf(tree).includes('对方已同意，请输入配对码'), 'accepted hint')
+    const input = findAll(tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-input'))[0]
+    assert.equal(input.props.disabled, false, 'input enabled once accepted')
+    input.props.onChange({ target: { value: '111111' } })
+    tree = await rt.settle()
+    const pair = buttonsByText(tree, '配对')[0]
+    assert.equal(pair.props.disabled, false, 'pair enabled with a code')
+    pair.props.onClick()
+    await rt.settle(40)
+    const call = mock.calls.find(c => c.method === 'pair.dial')
+    assert.ok(call, 'pair.dial called')
+    assert.deepEqual(plain(call.payload), { inviteId: 'out-1', code: '111111' })
+    assert.equal(rt.tree, null, 'dialog closes after successful pair.dial')
+  } finally { rt.unmount() }
+})
+
+test('PairRequestOverlay (inviter): failed pair.dial stays open and maps code-mismatch → 配对码不正确', async () => {
+  const mock = createMockHost({ outgoingInvites: [makeOutgoing({ status: 'accepted' })] })
   const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
   try {
     let tree = await rt.settle(30)
     let input = findAll(tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-input'))[0]
     input.props.onChange({ target: { value: '000000' } })
     tree = await rt.settle()
-    buttonsByText(tree, '确认配对')[0].props.onClick()
-    await rt.settle(30)
-    assert.ok(rt.tree !== null, 'dialog stays open after a failed pairing')
-    const text = textOf(rt.tree)
-    assert.ok(text.includes('pairing failed'), `server error surfaced: ${text.slice(0, 300)}`)
-    assert.equal(rt.exports.__test.atMenu.isOpen('sess-1'), false)
-    // retry with the right code
+    buttonsByText(tree, '配对')[0].props.onClick()
+    await rt.settle(40)
+    assert.ok(rt.tree !== null, 'stays open for retry')
+    assert.ok(textOf(rt.tree).includes('配对码不正确'), `mapped code-mismatch text: ${textOf(rt.tree).slice(0, 200)}`)
+    assert.equal(mock.calls.filter(c => c.method === 'pair.dial').length, 1)
+    // retry with the right code succeeds
     input = findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-input'))[0]
     input.props.onChange({ target: { value: '111111' } })
     tree = await rt.settle()
-    const accept = buttonsByText(tree, '确认配对')[0]
-    assert.equal(accept.props.disabled, false, 'still retryable')
-    accept.props.onClick()
+    buttonsByText(tree, '配对')[0].props.onClick()
     await rt.settle(40)
+    assert.equal(mock.calls.filter(c => c.method === 'pair.dial').length, 2, 'two attempts made')
     assert.equal(rt.tree, null, 'dismissed after the successful retry')
-    assert.equal(mock.calls.filter(c => c.method === 'pair.respond').length, 2, 'two attempts made')
   } finally { rt.unmount() }
 })
 
-test('PairRequestOverlay: empty other code is rejected client-side; 拒绝 calls pair.respond accept:false', async () => {
-  const pendingInvites = [{ inviteId: 'inv-2', from: { deviceId: 'peer-9', name: 'Linux Box' }, expiresAt: Date.now() + 60000 }]
-  const mock = createMockHost({ pendingInvites })
+test('PairRequestOverlay (inviter): reason code-burned shows its own 「配对码已失效，请让对方重新生成」 (distinct from expired)', async () => {
+  const mock = createMockHost({ outgoingInvites: [makeOutgoing({ status: 'accepted' })] })
   const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
   try {
     let tree = await rt.settle(30)
-    let accept = buttonsByText(tree, '确认配对')[0]
-    assert.equal(accept.props.disabled, true, 'confirm disabled without the other code')
-    const reject = buttonsByText(tree, '拒绝')[0]
-    assert.ok(reject, 'reject button')
-    reject.props.onClick()
-    await rt.settle(30)
-    const call = mock.calls.find(c => c.method === 'pair.respond')
-    assert.ok(call, 'pair.respond called for reject')
-    assert.deepEqual(plain(call.payload), { inviteId: 'inv-2', code: '', accept: false })
-    assert.equal(rt.tree, null, 'dialog dismissed after rejecting')
+    const input = findAll(tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-input'))[0]
+    input.props.onChange({ target: { value: '222222' } })
+    tree = await rt.settle()
+    buttonsByText(tree, '配对')[0].props.onClick()
+    await rt.settle(40)
+    const text = textOf(rt.tree)
+    assert.ok(text.includes('配对码已失效，请让对方重新生成'), `code-burned text: ${text.slice(0, 200)}`)
+    assert.ok(!text.includes('已过期'), 'burned is not rendered as expired')
   } finally { rt.unmount() }
 })
 
-test('PairRequestOverlay renders nothing without a pending invite (and never calls pair.respond)', async () => {
-  const mock = createMockHost({ pendingInvites: [] })
+test('PairRequestOverlay (inviter): legacy outgoing invite shows the old-version hint', async () => {
+  const mock = createMockHost({ outgoingInvites: [makeOutgoing({ legacy: true })] })
+  const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
+  try {
+    const tree = await rt.settle(30)
+    const text = textOf(tree)
+    assert.ok(text.includes('对方版本较旧，请改用二维码/手动方式'), 'legacy hint shown')
+  } finally { rt.unmount() }
+})
+
+test('PairRequestOverlay (inviter): peer rejection closes the dialog and shows 「对方拒绝了配对邀请」', async () => {
+  const mock = createMockHost({ outgoingInvites: [makeOutgoing()] })
+  const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    assert.ok(rt.tree !== null, 'dialog open while outgoing pending')
+    // peer rejects: invite disappears from the poll and lastPairRejection names it
+    mock.db.outgoingInvites = []
+    mock.db.lastPairRejection = { inviteId: 'out-1', deviceId: 'peer-9', name: 'Linux Box', at: Date.now() }
+    // the overlay polls every 2s; wait for the next poll, then let React settle
+    await sleep(2200)
+    let tree = await rt.settle(60)
+    assert.ok(rt.tree !== null, 'transient notice surface stays mounted')
+    assert.ok(textOf(rt.tree).includes('对方拒绝了配对邀请'), `rejection notice: ${textOf(rt.tree).slice(0, 200)}`)
+    buttonsByText(rt.tree, '关闭')[0].props.onClick()
+    tree = await rt.settle(20)
+    assert.equal(rt.tree, null, 'notice dismissed')
+  } finally { rt.unmount() }
+})
+
+test('PairRequestOverlay (inviter): expired outgoing invite auto-closes with 「邀请已过期」 notice', async () => {
+  const mock = createMockHost({ outgoingInvites: [makeOutgoing({ expiresAt: Date.now() - 500 })] })
+  const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    assert.ok(rt.tree !== null)
+    assert.ok(textOf(rt.tree).includes('邀请已过期'), 'expired notice shown')
+    assert.ok(!textOf(rt.tree).includes('等待对方同意…'), 'no longer waiting')
+  } finally { rt.unmount() }
+})
+
+test('PairRequestOverlay: both incoming and outgoing exist → incoming is shown first', async () => {
+  const mock = createMockHost({ pendingInvites: [makeIncoming()], outgoingInvites: [makeOutgoing()] })
+  const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
+  try {
+    const tree = await rt.settle(30)
+    const text = textOf(tree)
+    assert.ok(text.includes('来自') || text.includes('Linux Box'))
+    assert.ok(text.includes('同意'), 'incoming actions shown')
+    assert.ok(text.includes('拒绝'))
+    assert.equal(text.includes('等待对方同意…'), false, 'outgoing status not shown while incoming is first')
+    assert.equal(findAll(tree, n => n.type === 'input').length, 0, 'no code input while incoming is shown')
+  } finally { rt.unmount() }
+})
+
+test('PairRequestOverlay renders nothing without a pending/outgoing invite (and never calls pair.respond)', async () => {
+  const mock = createMockHost({ pendingInvites: [], outgoingInvites: [] })
   const rt = mountSlot('shell.overlay', { rpc: mock.rpc })
   try {
     const tree = await rt.settle(20)
     assert.equal(tree, null)
     assert.equal(mock.calls.some(c => c.method === 'pair.respond'), false)
+    assert.equal(mock.calls.some(c => c.method === 'pair.dial'), false)
   } finally { rt.unmount() }
 })
 
@@ -1460,8 +1702,14 @@ test('PluribusPanel: the only management page — local, pairing, devices, group
     // pairing
     assert.ok(text.includes('Linux Box'), 'discovered device listed')
     assert.ok(text.includes('邀请配对'), 'invite button')
-    assert.ok(text.includes('生成配对码'), 'generate pairing code button')
+    assert.ok(text.includes('刷新'), 'pairing card refresh button')
+    assert.ok(text.includes('222222'), 'auto-generated pairing code shown on entry (unpinned)')
     assert.ok(text.includes('对方配对码'), 'manual other-code input')
+    assert.ok(text.includes('粘贴配对链接'), 'paste pairing link input')
+    assert.ok(text.includes('已发出的邀请'), 'outgoing invites section')
+    // personal info card (account service missing → unavailable, never throws)
+    assert.ok(text.includes('个人信息'), 'personal info section')
+    assert.ok(text.includes('账号不可用'), 'account unavailable label when the remote is absent')
     // devices
     assert.ok(text.includes('Windows') && text.includes('Linux'), 'peers listed')
     assert.ok(text.includes('192.168.50.200:8788'), 'peer endpoint')
@@ -1578,30 +1826,29 @@ test('PluribusPanel: settings controls call settings.set with the right payloads
   } finally { rt.unmount() }
 })
 
-test('PluribusPanel: pairing — invite discovered, generate code, manual address+code, respond to pending invite', async () => {
-  const pendingInvites = [{ inviteId: 'inv-7', from: { deviceId: 'peer-7', name: 'Old Linux', lanPort: 8788, lanAddrs: ['192.168.50.62'] }, expiresAt: Date.now() + 60000 }]
-  const mock = createMockHost({ pendingInvites })
+test('PluribusPanel: pairing card — auto code on entry, QR (http URI), manual address+code, paste link', async () => {
+  const mock = createMockHost()
   const rt = mountSlot('main', { rpc: mock.rpc })
   try {
     let tree = await rt.settle(30)
-    // 邀请配对 → pair.invite {deviceId}
-    buttonsByText(tree, '邀请配对')[0].props.onClick()
-    await rt.settle(30)
-    let call = mock.calls.find(c => c.method === 'pair.invite')
-    assert.ok(call, 'pair.invite called')
-    assert.deepEqual(plain(call.payload), { deviceId: 'peer-9' })
-    // 生成配对码 → lan.pairCode, code shown
-    buttonsByText(rt.tree, '生成配对码')[0].props.onClick()
-    await rt.settle(30)
-    assert.ok(mock.calls.some(c => c.method === 'lan.pairCode'))
-    assert.ok(textOf(rt.tree).includes('222222'), 'generated code displayed')
-    // ...and the pairing QR code (inline SVG) with the URI and endpoints next to it.
-    const svg = findAll(rt.tree, n => n.type === 'svg' && n.props.className === 'pluribus-pair-qrcode')[0]
+    // Unpinned entry: ONE lan.pairCode {} (no force) → code shown.
+    const auto = mock.calls.filter(c => c.method === 'lan.pairCode')
+    assert.equal(auto.length, 1, 'entering the page rotates the code exactly once')
+    assert.deepEqual(plain(auto[0].payload), {}, 'auto rotation is not forced')
+    assert.ok(textOf(tree).includes('222222'), 'auto-generated code displayed')
+    // QR uses the http://…/pair?… URI (new form) + endpoints next to it.
+    const svg = findAll(tree, n => n.type === 'svg' && n.props.className === 'pluribus-pair-qrcode')[0]
     assert.ok(svg, 'pairing QR code rendered as inline SVG')
-    assert.equal(svg.props['aria-label'], 'pluribus://pair?host=192.168.50.174&port=8788&code=222222&deviceId=dev-self')
+    assert.equal(svg.props['aria-label'], 'http://192.168.50.174:8788/pair?host=192.168.50.174&port=8788&code=222222&deviceId=dev-self')
     const pathEl = findAll(svg, n => n.type === 'path')[0]
     assert.ok(pathEl && pathEl.props.d.startsWith('M'), 'dark modules drawn as one path')
-    assert.ok(textOf(rt.tree).includes('192.168.50.174:8788'), 'LAN endpoints listed next to the QR code')
+    assert.ok(textOf(tree).includes('192.168.50.174:8788'), 'LAN endpoints listed next to the QR code')
+    // manual 刷新 → lan.pairCode {force:true} and the new code appears
+    findAll(tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-pair-refresh'))[0].props.onClick()
+    await rt.settle(30)
+    const forced = mock.calls.filter(c => c.method === 'lan.pairCode').pop()
+    assert.deepEqual(plain(forced.payload), { force: true })
+    assert.ok(textOf(rt.tree).includes('444444'), 'forced refresh shows the rotated code')
     // manual pair: address + other code → lan.pair {host, port, code}
     const addr = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方地址（ip:端口）')[0]
     assert.ok(addr, 'manual address input')
@@ -1610,30 +1857,166 @@ test('PluribusPanel: pairing — invite discovered, generate code, manual addres
     assert.ok(codeInputs.length >= 1, 'manual other-code input')
     codeInputs[0].props.onChange({ target: { value: '111111' } })
     tree = await rt.settle()
-    buttonsByText(tree, '连接')[0].props.onClick()
+    findAll(tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0].props.onClick()
     await rt.settle(30)
-    call = mock.calls.find(c => c.method === 'lan.pair')
+    let call = mock.calls.find(c => c.method === 'lan.pair')
     assert.ok(call, 'lan.pair called')
     assert.deepEqual(plain(call.payload), { host: '192.168.50.62', port: 8788, code: '111111' })
-    // pending invite: accept with the OTHER code
-    tree = await rt.settle(30)
-    assert.ok(textOf(tree).includes('Old Linux'), 'pending invite listed')
-    const pending = findAll(tree, n => n.type === 'input' && n.props['aria-label'] === '对方配对码' && String(n.props.placeholder).includes('对方配对码'))[0]
-    const acceptBtns = buttonsByText(tree, '接受')
-    assert.ok(acceptBtns.length >= 1, 'accept button for the pending invite')
-    acceptBtns[0].props.onClick()
-    await rt.settle(20)
-    assert.equal(mock.calls.some(c => c.method === 'pair.respond'), false, 'empty code is not sent')
-    // fill the pending invite's own input (it is the last 对方配对码 input)
-    const allCode = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方配对码')
-    allCode[allCode.length - 1].props.onChange({ target: { value: '111111' } })
-    tree = await rt.settle()
-    buttonsByText(tree, '接受')[0].props.onClick()
-    await rt.settle(30)
-    call = mock.calls.find(c => c.method === 'pair.respond')
-    assert.ok(call, 'pair.respond called')
-    assert.deepEqual(plain(call.payload), { inviteId: 'inv-7', code: '111111', accept: true })
+    assert.ok(textOf(rt.tree).includes('配对成功'), 'success notice')
   } finally { rt.unmount() }
+})
+
+test('PluribusPanel: failed manual pair reads pairFailure from the poll and shows the mapped text', async () => {
+  const mock = createMockHost()
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    const addr = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方地址（ip:端口）')[0]
+    addr.props.onChange({ target: { value: '192.168.50.62:8788' } })
+    const codeInput = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方配对码')[0]
+    codeInput.props.onChange({ target: { value: '000000' } })
+    await rt.settle()
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0].props.onClick()
+    await rt.settle(40)
+    assert.equal(mock.calls.some(c => c.method === 'lan.pair'), true)
+    const alerts = findAll(rt.tree, n => n.type === 'div' && n.props.role === 'alert')
+    assert.ok(alerts.some(a => textOf(a).includes('配对码不正确')), `pairFailure mapped from poll: ${textOf(rt.tree).slice(0, 300)}`)
+  } finally { rt.unmount() }
+})
+
+test('PluribusPanel: paste pairing link — http://…/pair?... parsed then lan.pair {host, port, code}; pluribus:// also works; invalid link rejected', async () => {
+  const mock = createMockHost()
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    const paste = () => findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-paste-input'))[0]
+    assert.ok(paste(), 'paste pairing URL input')
+    paste().props.onChange({ target: { value: 'http://192.168.50.62:8788/pair?host=192.168.50.62&port=8788&code=111111&deviceId=peer-9' } })
+    let tree = await rt.settle()
+    const connect = findAll(tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-paste-connect'))[0]
+    assert.ok(connect, 'paste connect button')
+    connect.props.onClick()
+    await rt.settle(30)
+    let call = mock.calls.find(c => c.method === 'lan.pair')
+    assert.ok(call, 'lan.pair called from pasted link')
+    assert.deepEqual(plain(call.payload), { host: '192.168.50.62', port: 8788, code: '111111' })
+    // legacy pluribus:// link
+    paste().props.onChange({ target: { value: 'pluribus://pair?host=192.168.50.70&port=8788&code=111111&deviceId=peer-10' } })
+    tree = await rt.settle()
+    findAll(tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-paste-connect'))[0].props.onClick()
+    await rt.settle(30)
+    call = mock.calls.filter(c => c.method === 'lan.pair').pop()
+    assert.deepEqual(plain(call.payload), { host: '192.168.50.70', port: 8788, code: '111111' })
+    // invalid link: no lan.pair call, error shown
+    const before = mock.calls.filter(c => c.method === 'lan.pair').length
+    paste().props.onChange({ target: { value: 'https://example.com/not-a-pair' } })
+    tree = await rt.settle()
+    findAll(tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-paste-connect'))[0].props.onClick()
+    await rt.settle(20)
+    assert.equal(mock.calls.filter(c => c.method === 'lan.pair').length, before, 'invalid link not sent')
+    assert.ok(textOf(rt.tree).includes('无效的配对链接'), 'invalid link error')
+  } finally { rt.unmount() }
+})
+
+test('PluribusPanel: invite discovered — pair.invite {deviceId}; legacy shows old-version hint; undelivered shows 邀请未送达', async () => {
+  const mock = createMockHost()
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    let tree = await rt.settle(30)
+    buttonsByText(tree, '邀请配对')[0].props.onClick()
+    await rt.settle(30)
+    const call = mock.calls.find(c => c.method === 'pair.invite')
+    assert.ok(call, 'pair.invite called')
+    assert.deepEqual(plain(call.payload), { deviceId: 'peer-9' })
+    assert.ok(textOf(rt.tree).includes('已向 Linux Box 发送配对邀请，等待对方同意'), 'sent notice')
+    // outgoing invite now appears in the list (pending, no code input before accept)
+    assert.ok(textOf(rt.tree).includes('已发出的邀请'))
+    assert.ok(textOf(rt.tree).includes('等待对方同意…'))
+    assert.equal(findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-outgoing-code-input')).length, 0, 'no code input for a pending outgoing invite')
+  } finally { rt.unmount() }
+
+  // legacy peer
+  const legacyMock = createMockHost({ inviteLegacy: true })
+  const rt2 = mountSlot('main', { rpc: legacyMock.rpc })
+  try {
+    await rt2.settle(30)
+    buttonsByText(rt2.tree, '邀请配对')[0].props.onClick()
+    await rt2.settle(30)
+    assert.ok(textOf(rt2.tree).includes('对方版本较旧，请改用二维码/手动方式'), 'legacy hint on invite')
+  } finally { rt2.unmount() }
+
+  // undelivered: pair.invite throws → error notice 邀请未送达, NOT 已发送
+  const failMock = createMockHost({ inviteUndelivered: true })
+  const rt3 = mountSlot('main', { rpc: failMock.rpc })
+  try {
+    await rt3.settle(30)
+    buttonsByText(rt3.tree, '邀请配对')[0].props.onClick()
+    await rt3.settle(30)
+    const text = textOf(rt3.tree)
+    assert.ok(text.includes('邀请未送达'), 'undelivered notice shown')
+    assert.ok(!text.includes('已向 Linux Box 发送配对邀请'), 'not reported as sent')
+  } finally { rt3.unmount() }
+})
+
+test('PluribusPanel: incoming invite row — pending shows 同意/拒绝 only (no code input); 同意 → pair.respond {inviteId, accept:true} → row shows code + waiting', async () => {
+  const pendingInvites = [{ inviteId: 'inv-7', from: { deviceId: 'peer-7', name: 'Old Linux', lanPort: 8788, lanAddrs: ['192.168.50.62'] }, expiresAt: Date.now() + 60000, status: 'pending' }]
+  const mock = createMockHost({ pendingInvites })
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    let tree = await rt.settle(30)
+    assert.ok(textOf(tree).includes('Old Linux'), 'pending invite listed')
+    assert.equal(findAll(tree, n => n.type === 'input' && String(n.props['aria-label'] || '').includes('对方配对码')).length, 1, 'only the manual card has a code input; the incoming row has none')
+    const acceptBtns = buttonsByText(tree, '同意')
+    assert.ok(acceptBtns.length >= 1, 'agree button for the pending invite')
+    acceptBtns[0].props.onClick()
+    await rt.settle(40)
+    const call = mock.calls.find(c => c.method === 'pair.respond')
+    assert.ok(call, 'pair.respond called')
+    assert.deepEqual(plain(call.payload), { inviteId: 'inv-7', accept: true }, 'no code is ever sent by the invited side')
+    tree = await rt.settle(30)
+    const text = textOf(tree)
+    assert.ok(text.includes('333333'), 'row shows the returned code')
+    assert.ok(text.includes('已同意，等待对方输入配对码'), 'waiting hint in the row')
+    assert.ok(text.includes('拒绝'), 'reject still available for the accepted invite')
+  } finally { rt.unmount() }
+})
+
+test('PluribusPanel: outgoing invite row — accepted shows input + 配对 → pair.dial; failure mapped; 取消 → pair.cancel', async () => {
+  const outgoingInvites = [{ inviteId: 'out-9', to: { deviceId: 'peer-9', name: 'Linux Box', host: '192.168.50.62', port: 8788, lanPort: 8788, lanAddrs: ['192.168.50.62'] }, status: 'accepted', expiresAt: Date.now() + 60000, createdAt: Date.now(), legacy: false }]
+  const mock = createMockHost({ outgoingInvites })
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    let tree = await rt.settle(30)
+    assert.ok(textOf(tree).includes('对方已同意，请输入配对码'), 'accepted outgoing hint')
+    let input = findAll(tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-outgoing-code-input'))[0]
+    assert.ok(input, 'outgoing code input')
+    input.props.onChange({ target: { value: '000000' } })
+    tree = await rt.settle()
+    buttonsByText(tree, '配对')[0].props.onClick()
+    await rt.settle(40)
+    let call = mock.calls.find(c => c.method === 'pair.dial')
+    assert.deepEqual(plain(call.payload), { inviteId: 'out-9', code: '000000' })
+    assert.ok(textOf(rt.tree).includes('配对码不正确'), 'failed dial error mapped and shown')
+    // retry with the right code
+    input = findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-outgoing-code-input'))[0]
+    input.props.onChange({ target: { value: '111111' } })
+    tree = await rt.settle()
+    buttonsByText(tree, '配对')[0].props.onClick()
+    await rt.settle(40)
+    assert.ok(textOf(rt.tree).includes('配对成功'), 'success notice')
+  } finally { rt.unmount() }
+
+  // cancel path
+  const mock2 = createMockHost({ outgoingInvites: [{ ...outgoingInvites[0], status: 'pending' }] })
+  const rt2 = mountSlot('main', { rpc: mock2.rpc })
+  try {
+    await rt2.settle(30)
+    assert.equal(findAll(rt2.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-outgoing-code-input')).length, 0, 'no code input while pending')
+    buttonsByText(rt2.tree, '取消')[0].props.onClick()
+    await rt2.settle(30)
+    const call = mock2.calls.find(c => c.method === 'pair.cancel')
+    assert.deepEqual(plain(call.payload), { inviteId: 'out-9' })
+  } finally { rt2.unmount() }
 })
 
 test('PluribusPanel: group CRUD calls group.create / group.update / group.delete', async () => {
@@ -2177,4 +2560,655 @@ test('qrMatrixSvg: renders dark modules as one path inside a 4-module quiet zone
   assert.equal(covered.size, dark, 'no module is drawn twice')
   // Unencodable text degrades to null (the address + code text is still shown).
   assert.equal(qrMatrixSvg('x'.repeat(3000)), null)
+})
+
+// ================================================================ pairing card: pin / auto-rotate / states / failures
+
+test('pairFailureText: maps every reason in zh+en; code-burned is its own key distinct from expired; prefers a non-generic backend error', () => {
+  const { exports } = loadBundle()
+  const { dicts } = applyPlugin(exports)
+  const t = (key, params) => {
+    const template = dicts.pluribus.zh[key] ?? key
+    return params ? template.replace(/\{(\w+)\}/g, (m, name) => (name in params ? String(params[name]) : m)) : template
+  }
+  const { pairFailureText } = exports.__test
+  for (const reason of ['no-code-open', 'code-mismatch', 'code-expired', 'code-burned', 'blocked', 'timeout', 'unreachable', 'not-accepted', 'invite-missing', 'code-required', 'undelivered', 'unknown']) {
+    for (const lang of ['zh', 'en']) {
+      assert.ok(dicts.pluribus[lang][`pair.fail.${reason}`], `${lang} has pair.fail.${reason}`)
+    }
+  }
+  assert.notEqual(dicts.pluribus.zh['pair.fail.code-burned'], dicts.pluribus.zh['pair.fail.code-expired'], 'burned ≠ expired')
+  assert.equal(dicts.pluribus.zh['pair.fail.code-burned'], '配对码已失效，请让对方重新生成')
+  assert.equal(pairFailureText(t, 'code-burned', 'pairing failed'), '配对码已失效，请让对方重新生成', 'generic English error loses to mapping')
+  assert.equal(pairFailureText(t, 'code-mismatch', ''), '配对码不正确')
+  assert.equal(pairFailureText(t, 'code-mismatch', 'pairing failed: wrong code'), '配对码不正确')
+  assert.equal(pairFailureText(t, 'code-mismatch', '对方已升级，请重试'), '对方已升级，请重试', 'specific backend message wins')
+  // The Host's known-reason zh text is a dictionary echo → in en it maps to en, not Chinese
+  const tEn = (key, params) => {
+    const template = dicts.pluribus.en[key] ?? key
+    return params ? template.replace(/\{(\w+)\}/g, (m, name) => (name in params ? String(params[name]) : m)) : template
+  }
+  assert.equal(pairFailureText(tEn, 'code-mismatch', dicts.pluribus.zh['pair.fail.code-mismatch']), dicts.pluribus.en['pair.fail.code-mismatch'], 'known-reason zh echo maps to the active locale')
+  assert.equal(pairFailureText(tEn, 'code-burned', ''), dicts.pluribus.en['pair.fail.code-burned'])
+  assert.equal(pairFailureText(t, 'some-new-reason', ''), '配对失败，请重试', 'unknown reason → pair.fail.unknown')
+  assert.equal(pairFailureText(t, '', ''), '配对失败，请重试')
+  // every pair.fail.* dictionary key is a real reason key used by the mapping
+  for (const key of Object.keys(dicts.pluribus.zh).filter(k => k.startsWith('pair.fail.'))) {
+    assert.ok(typeof dicts.pluribus.en[key] === 'string' && dicts.pluribus.en[key].length > 0, `en ${key}`)
+  }
+})
+
+test('pairCardView: open / expired / burned / none are distinct; stale code is never shown for expired or burned', () => {
+  const { exports } = loadBundle()
+  const { pairCardView } = exports.__test
+  const base = { host: '192.168.50.174', port: 8788, code: '222222', expiresAt: Date.now() + 600000, endpoints: ['192.168.50.174:8788'], uri: 'http://192.168.50.174:8788/pair?host=192.168.50.174&port=8788&code=222222&deviceId=dev-self' }
+  const open = pairCardView({ status: { lanPairState: 'open' }, pairInfo: { ...base, state: 'open' }, pinned: false })
+  assert.equal(open.state, 'open')
+  assert.equal(open.code, '222222')
+  assert.equal(open.showCode, true)
+  assert.equal(open.uri, base.uri)
+  assert.equal(open.showExpired, false)
+  assert.equal(open.showBurned, false)
+
+  const expired = pairCardView({ status: { lanPairState: 'expired' }, pairInfo: { ...base, state: 'expired', code: '', uri: '' } })
+  assert.equal(expired.state, 'expired')
+  assert.equal(expired.showExpired, true)
+  assert.equal(expired.showBurned, false)
+  assert.equal(expired.code, '', 'stale code hidden')
+  assert.equal(expired.showCode, false)
+  assert.equal(expired.showGenerate, true)
+
+  const burned = pairCardView({ status: { lanPairState: 'burned' }, pairInfo: { ...base, state: 'burned', code: '', uri: '' } })
+  assert.equal(burned.state, 'burned')
+  assert.equal(burned.showBurned, true)
+  assert.equal(burned.showExpired, false, 'burned distinct from expired')
+  assert.equal(burned.code, '')
+  assert.equal(burned.showCode, false)
+
+  const none = pairCardView({ status: { lanPairState: 'none' }, pairInfo: null })
+  assert.equal(none.state, 'none')
+  assert.equal(none.showNone, true)
+  assert.equal(none.showGenerate, true)
+  assert.equal(none.code, '')
+
+  // clock: an open code past expiresAt is treated as expired
+  const stale = pairCardView({ status: { lanPairState: 'open' }, pairInfo: { ...base, state: 'open', expiresAt: Date.now() - 10 } })
+  assert.equal(stale.state, 'expired')
+  assert.equal(stale.showCode, false)
+  // pinned + hasIncoming flags surface
+  const pin = pairCardView({ status: { lanPairState: 'open' }, pairInfo: { ...base, state: 'open' }, pinned: true, hasIncoming: true })
+  assert.equal(pin.pinned, true)
+  assert.equal(pin.hasIncoming, true)
+  assert.equal(pin.canRotate, false)
+})
+
+test('createPairRefresher: unpinned start rotates ONCE then interval (10 min); pinned start does not; incoming invite skips auto rotation; manual refresh always forces', async () => {
+  const { exports } = loadBundle()
+  const { createPairRefresher, PAIR_REFRESH_MS } = exports.__test
+  assert.equal(PAIR_REFRESH_MS, 10 * 60 * 1000)
+  const make = (opts = {}) => {
+    const calls = []
+    const timers = []
+    const state = { pendingInvites: [] }
+    const pinned = { value: opts.pinned === true }
+    const refresher = createPairRefresher({
+      call: async (method, payload) => { calls.push({ method, payload }); return { code: '222222', state: 'open' } },
+      getState: () => state,
+      getPinned: () => pinned.value,
+      setIntervalFn: (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t },
+      clearIntervalFn: (t) => { t.cleared = true },
+    })
+    return { refresher, calls, timers, state, pinned }
+  }
+
+  // (a) unpinned mount → exactly ONE lan.pairCode {} call, then a PAIR_REFRESH_MS interval
+  const a = make()
+  await a.refresher.start()
+  assert.equal(a.calls.length, 1, 'one auto rotation on entry')
+  assert.deepEqual(plain(a.calls[0]), { method: 'lan.pairCode', payload: {} })
+  assert.equal(a.timers.length, 1)
+  assert.equal(a.timers[0].ms, PAIR_REFRESH_MS)
+  await a.refresher.tick()
+  assert.equal(a.calls.length, 2, 'tick rotates again')
+  a.refresher.stop()
+  assert.equal(a.timers[0].cleared, true, 'unmount clears the interval')
+
+  // (b) pinned mount → NO lan.pairCode call, interval still armed
+  const b = make({ pinned: true })
+  await b.refresher.start()
+  assert.equal(b.calls.length, 0, 'pinned entry does not rotate')
+  assert.equal(b.timers.length, 1, 'interval still armed while pinned')
+  await b.refresher.tick()
+  assert.equal(b.calls.length, 1, '10-min tick still rotates while pinned')
+  b.refresher.stop()
+
+  // (c) live incoming invite (pending or accepted) → auto rotation skipped; manual refresh forces
+  for (const status of ['pending', 'accepted']) {
+    const c = make()
+    c.state.pendingInvites = [{ inviteId: 'in-1', status, expiresAt: Date.now() + 60000 }]
+    await c.refresher.start()
+    assert.equal(c.calls.length, 0, `no auto rotation while a ${status} incoming invite exists`)
+    await c.refresher.tick()
+    assert.equal(c.calls.length, 0, `tick skipped while a ${status} incoming invite exists`)
+    await c.refresher.refresh()
+    assert.equal(c.calls.length, 1, 'manual refresh still runs')
+    assert.deepEqual(plain(c.calls[0]), { method: 'lan.pairCode', payload: { force: true } }, 'manual refresh forces')
+    c.refresher.stop()
+  }
+  // expired incoming invite no longer blocks
+  const d = make()
+  d.state.pendingInvites = [{ inviteId: 'in-old', status: 'pending', expiresAt: Date.now() - 1000 }]
+  await d.refresher.start()
+  assert.equal(d.calls.length, 1, 'expired incoming invite does not block rotation')
+  d.refresher.stop()
+})
+
+test('PluribusPanel: mount calls lan.pairCode once (unpinned); pinned → mount does not; 刷新 forces; 固定 toggles the global store', async () => {
+  const mock = createMockHost()
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    const calls = mock.calls.filter(c => c.method === 'lan.pairCode')
+    assert.equal(calls.length, 1, 'unpinned mount → one lan.pairCode')
+    assert.deepEqual(plain(calls[0].payload), {})
+    // pin toggle → store is global; button label flips to 已固定
+    const pinBtn = findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-pair-pin'))[0]
+    assert.ok(pinBtn, 'pin toggle button')
+    assert.equal(pinBtn.props['aria-checked'], false)
+    pinBtn.props.onClick()
+    await rt.settle(20)
+    assert.equal(rt.exports.__test.pairCardStore.isPinned(), true, 'global pin flag set')
+    const pinBtn2 = findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-pair-pin'))[0]
+    assert.equal(pinBtn2.props['aria-checked'], true)
+    assert.ok(textOf(pinBtn2).includes('已固定'))
+  } finally { rt.unmount(); rt.exports.__test.pairCardStore.reset() }
+
+  // pinned mount: no lan.pairCode on entering (pin flag set on the same bundle BEFORE mount)
+  const mock2 = createMockHost()
+  const rt3 = mountSlot('main', { rpc: mock2.rpc, beforeMount: (exports) => exports.__test.pairCardStore.set(true) })
+  try {
+    await rt3.settle(30)
+    assert.equal(mock2.calls.filter(c => c.method === 'lan.pairCode').length, 0, 'pinned mount does not call lan.pairCode')
+    // manual 刷新 still forces in pinned mode
+    findAll(rt3.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-pair-refresh'))[0].props.onClick()
+    await rt3.settle(30)
+    const forced = mock2.calls.filter(c => c.method === 'lan.pairCode')
+    assert.equal(forced.length, 1)
+    assert.deepEqual(plain(forced[0].payload), { force: true })
+  } finally { rt3.unmount(); rt3.exports.__test.pairCardStore.reset() }
+})
+
+test('11.1 pinned code keeps rotating on OTHER pages: leaving a pinned page hands the 10-min interval to the module-level rotator; unpinning stops it', async () => {
+  // --- pure rotator: calls lan.pairCode {} on its interval, publishes info via pairCardStore
+  const mock = createMockHost()
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  let rotator = null
+  try {
+    await rt.settle(30)
+    rotator = rt.exports.__test.pairPinnedRotator
+    const store = rt.exports.__test.pairCardStore
+    assert.equal(store.isPinned(), false)
+    assert.equal(rotator.running(), false, 'unpinned page: no page-less rotator')
+    // pin it, then unmount (leave the page)
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-pair-pin'))[0].props.onClick()
+    await rt.settle(10)
+    assert.equal(store.isPinned(), true)
+    rt.unmount()
+    assert.equal(rotator.running(), true, 'pinned: unmount hands rotation to the module-level rotator')
+    // The interval is real (PAIR_REFRESH_MS); drive one tick by calling the stored callback.
+    const before = mock.calls.filter(c => c.method === 'lan.pairCode').length
+    const timers = []
+    // start() again would be a no-op while running; directly invoke through a fresh start on a fake timer.
+    rotator.stop()
+    let cb = null
+    rotator.start(rt.ctx, { setIntervalFn: (fn) => { cb = fn; return { unref() {} } } })
+    assert.ok(cb, 'rotator armed an interval')
+    cb()
+    await sleep(10)
+    await sleep(10)
+    const after = mock.calls.filter(c => c.method === 'lan.pairCode').length
+    assert.equal(after, before + 1, 'page-less tick calls lan.pairCode without force')
+    const lastCall = mock.calls.filter(c => c.method === 'lan.pairCode').at(-1)
+    assert.deepEqual(plain(lastCall.payload), {}, 'page-less rotation is a normal (non-forced) call so a held invite code is kept')
+    // store info published to subscribers
+    let seen = null
+    const off = store.subscribeInfo((info) => { seen = info })
+    rotator.stop()
+    let cb2 = null
+    rotator.start(rt.ctx, { setIntervalFn: (fn) => { cb2 = fn; return { unref() {} } } })
+    cb2()
+    await sleep(10)
+    await sleep(10)
+    assert.ok(seen && typeof seen === 'object', 'pinned rotator publishes the new pairInfo to subscribers')
+    off()
+    // unpin → reset stops the rotator
+    store.reset()
+    assert.equal(rotator.running(), false, 'reset/unpin stops the page-less rotator')
+  } finally {
+    try { rt.unmount() } catch { /* ignore */ }
+    rt.exports.__test.pairPinnedRotator.stop()
+    rt.exports.__test.pairCardStore.reset()
+  }
+})
+
+test('PluribusPanel: live incoming invite present → mount auto refresh does NOT call lan.pairCode; manual 刷新 still forces', async () => {
+  for (const status of ['pending', 'accepted']) {
+    const pendingInvites = [{ inviteId: 'in-9', from: { deviceId: 'peer-7', name: 'Old Linux', lanPort: 8788, lanAddrs: ['192.168.50.62'] }, expiresAt: Date.now() + 60000, status, ...(status === 'accepted' ? { code: '654321' } : {}) }]
+    const mock = createMockHost({ pendingInvites })
+    const rt = mountSlot('main', { rpc: mock.rpc })
+    try {
+      await rt.settle(30)
+      assert.equal(mock.calls.filter(c => c.method === 'lan.pairCode').length, 0, `no auto rotation while incoming ${status}`)
+      findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-pair-refresh'))[0].props.onClick()
+      await rt.settle(30)
+      const forced = mock.calls.filter(c => c.method === 'lan.pairCode')
+      assert.equal(forced.length, 1, 'manual force still runs')
+      assert.deepEqual(plain(forced[0].payload), { force: true })
+    } finally { rt.unmount(); rt.exports.__test.pairCardStore.reset() }
+  }
+})
+
+test('PluribusPanel: pairing card renders expired vs burned states distinctly (no stale code)', async () => {
+  for (const [state, expected, other] of [['expired', '已过期', '已失效，请重新生成'], ['burned', '已失效，请重新生成', '已过期']]) {
+    const mock = createMockHost({ pairCodeState: state })
+    mock.db.status.lanPairState = state
+    const rt = mountSlot('main', { rpc: mock.rpc })
+    try {
+      await rt.settle(30)
+      const text = textOf(rt.tree)
+      assert.ok(text.includes(expected), `${state}: "${expected}" shown`)
+      assert.ok(!text.includes(other), `${state}: not confused with the other state`)
+      assert.ok(!text.includes('222222'), `${state}: no stale code shown`)
+      assert.ok(!text.includes('444444'), `${state}: no fresh code shown while ${state}`)
+    } finally { rt.unmount(); rt.exports.__test.pairCardStore.reset() }
+  }
+  // none → 未生成
+  const noneMock = createMockHost({ pairCodeState: 'none' })
+  noneMock.db.status.lanPairState = 'none'
+  const rt2 = mountSlot('main', { rpc: noneMock.rpc })
+  try {
+    await rt2.settle(30)
+    assert.ok(textOf(rt2.tree).includes('未生成'), 'none state shows 未生成')
+  } finally { rt2.unmount(); rt2.exports.__test.pairCardStore.reset() }
+})
+
+// ================================================================ parsePairUri (inlined)
+
+test('parsePairUri (client inline): http(s) /pair links, pluribus:// links, bare query and rejects', () => {
+  const { exports } = loadBundle()
+  const { parsePairUri } = exports.__test
+  assert.deepEqual(plain(parsePairUri('http://192.168.50.174:8788/pair?host=192.168.50.174&port=8788&code=123456&deviceId=dev-self')),
+    { host: '192.168.50.174', port: 8788, code: '123456', deviceId: 'dev-self' })
+  assert.deepEqual(plain(parsePairUri('https://example.test/pair/?host=10.0.0.2&port=9000&code=654321')),
+    { host: '10.0.0.2', port: 9000, code: '654321', deviceId: '' })
+  // query host/port override the URL authority
+  assert.deepEqual(plain(parsePairUri('http://fallback:1/pair?host=192.168.1.9&port=8788')),
+    { host: '192.168.1.9', port: 8788, code: '', deviceId: '' })
+  // authority fallback when the query has no host/port
+  assert.deepEqual(plain(parsePairUri('http://192.168.1.9:8788/pair')),
+    { host: '192.168.1.9', port: 8788, code: '', deviceId: '' })
+  assert.deepEqual(plain(parsePairUri('http://host/pair?port=8788')), { host: 'host', port: 8788, code: '', deviceId: '' })
+  assert.deepEqual(plain(parsePairUri('pluribus://pair?host=192.168.50.174&port=8788&code=222222&deviceId=dev-self')),
+    { host: '192.168.50.174', port: 8788, code: '222222', deviceId: 'dev-self' })
+  assert.deepEqual(plain(parsePairUri('?host=10.0.0.5&port=8788&code=111111')),
+    { host: '10.0.0.5', port: 8788, code: '111111', deviceId: '' })
+  assert.deepEqual(plain(parsePairUri('pair?host=10.0.0.5&port=8788')), { host: '10.0.0.5', port: 8788, code: '', deviceId: '' })
+  // encoded values
+  assert.deepEqual(plain(parsePairUri('http://host:1/pair?host=my%20box&port=8788&code=1')), { host: 'my box', port: 8788, code: '1', deviceId: '' })
+  // rejects
+  for (const bad of ['', null, undefined, 'hello', 'ftp://host/pair?host=a&port=1', 'https://example.com/other?host=a&port=1',
+    'http://host:99999/pair', 'pluribus://pair?host=a&port=0', 'pluribus://pair?port=8788', 'http://host:8788/pair?host=a&port=abc']) {
+    assert.equal(parsePairUri(bad), null, `rejects ${JSON.stringify(bad)}`)
+  }
+})
+
+// ================================================================ @ trigger source (chip + lexicon)
+
+function makeTriggerCtx({ rpc, record } = {}) {
+  const calls = record || []
+  const effects = []
+  const ctx = {
+    effect(fn) { const out = fn(); effects.push(out); return () => {} },
+    connection: rpc ? { rpc: { call: rpc } } : undefined,
+    inject(names, cb) {
+      // Fake cordis: only the inputTriggers service becomes available.
+      if (Array.isArray(names) && names.includes('inputTriggers')) {
+        cb({
+          inputTriggers: { registerSource(src) { calls.push({ registerSource: src }); return () => {} } },
+          effect(fn) { effects.push(fn()); return () => {} },
+        })
+      }
+    },
+    locale: {
+      register() { return () => {} },
+      bind() { return (key) => key },
+    },
+    slots: {
+      inject(name, cb) { return cb() },
+      register(options) { return () => {} },
+    },
+  }
+  return { ctx, calls, effects }
+}
+
+test('@ trigger source: apply registers a source (trigger @, name pluribus, showGroupTitle false) via nested inject; exports.inject unchanged', () => {
+  const { exports } = loadBundle()
+  assert.deepEqual(plain(exports.inject), ['slots', 'connection', 'locale'], 'module-level inject stays minimal')
+  const recorded = []
+  const { ctx, effects } = makeTriggerCtx({ record: recorded })
+  exports.apply(ctx)
+  const src = recorded.find(r => r.registerSource)?.registerSource
+  assert.ok(src, 'registerSource called')
+  assert.equal(src.trigger, '@')
+  assert.equal(src.name, 'pluribus')
+  assert.equal(src.showGroupTitle, false)
+  assert.equal(typeof src.candidates, 'function')
+  assert.equal(typeof src.onPick, 'function')
+  assert.equal(typeof src.lexicon, 'function')
+  assert.equal(typeof src.subscribeLexicon, 'function')
+  assert.equal(typeof src.warm, 'function')
+  assert.equal(typeof src.codec.clipboardText, 'function')
+  assert.equal(typeof src.codec.serialize, 'function')
+  assert.equal(src.appearance, undefined)
+  assert.ok(effects.length >= 1, 'registration wrapped in an effect')
+  assert.equal(recorded[0].registerSource, exports.__test.mentionSource, 'the exported source is the registered one')
+})
+
+test('@ trigger source: missing inputTriggers / missing ctx.inject does not throw; slots still register', () => {
+  const { exports } = loadBundle()
+  const slots = []
+  const ctxNoInject = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register() { return () => {} }, bind() { return (k) => k } },
+    slots: { inject(name, cb) { return cb() }, register(options) { slots.push(options.name); return () => {} } },
+  }
+  assert.doesNotThrow(() => exports.apply(ctxNoInject))
+  assert.equal(slots.length, 8, 'all eight slots still registered without ctx.inject/inputTriggers')
+
+  const slots2 = []
+  const ctxNoService = {
+    ...ctxNoInject,
+    inject(names, cb) { cb({ get() { return undefined }, effect(fn) { fn(); return () => {} } }) },
+    slots: { inject(name, cb) { return cb() }, register(options) { slots2.push(options.name); return () => {} } },
+  }
+  assert.doesNotThrow(() => exports.apply(ctxNoService))
+  assert.equal(slots2.length, 8, 'all eight slots still registered when inputTriggers is missing')
+})
+
+test('@ trigger source: candidates filter by query, map fields/value, use cache without refetch, fallback once on empty cache, honour signal.aborted', async () => {
+  const mock = createMockHost()
+  const { exports } = loadBundle()
+  const { mentionSource, __resetMentionCache, noteMentionCache } = exports.__test
+  __resetMentionCache()
+  // point the source's call() at the mock host connection
+  const { ctx } = makeTriggerCtx({ rpc: mock.rpc })
+  exports.apply(ctx)
+  const session = { sessionId: 'sess-1' }
+
+  // populated cache → no extra events.poll from candidates
+  noteMentionCache({ status: mock.db.status, peers: mock.db.peers, groups: mock.db.groups })
+  const before = mock.calls.filter(c => c.method === 'events.poll').length
+  const rows = await mentionSource.candidates(session, { query: 'Win', signal: { aborted: false } })
+  assert.equal(mock.calls.filter(c => c.method === 'events.poll').length, before, 'populated cache → no fetch')
+  assert.equal(rows.length, 1)
+  const row = rows[0]
+  assert.equal(row.name, 'Windows')
+  assert.equal(row.label, 'Windows')
+  assert.equal(row.description, '192.168.50.200:8788')
+  const val = JSON.parse(row.value)
+  assert.equal(val.kind, 'device')
+  assert.equal(val.token, 'Windows')
+  assert.equal(val.deviceId, 'peer-1')
+  // query for 全体成员
+  const all = await mentionSource.candidates(session, { query: '全体', signal: { aborted: false } })
+  assert.equal(all.length, 1)
+  assert.equal(all[0].name, '全体成员')
+  assert.equal(all[0].description, '全体成员')
+  // group description is member count
+  const grp = await mentionSource.candidates(session, { query: '前端', signal: { aborted: false } })
+  assert.equal(grp.length, 1)
+  assert.equal(grp[0].description, '2 台设备')
+  // self device description 本机
+  const selfRows = await mentionSource.candidates(session, { query: 'MacBook', signal: { aborted: false } })
+  assert.equal(selfRows[0].description, '本机')
+
+  // empty cache → one events.poll fallback, then cache is populated
+  __resetMentionCache()
+  const beforeFallback = mock.calls.filter(c => c.method === 'events.poll').length
+  const fresh = await mentionSource.candidates(session, { query: 'Linux', signal: { aborted: false } })
+  assert.equal(mock.calls.filter(c => c.method === 'events.poll').length, beforeFallback + 1, 'one fallback fetch on an empty cache')
+  assert.equal(fresh.length, 1)
+  assert.equal(fresh[0].name, 'Linux')
+  // now populated: no fetch
+  const beforeAgain = mock.calls.filter(c => c.method === 'events.poll').length
+  await mentionSource.candidates(session, { query: 'Linux', signal: { aborted: false } })
+  assert.equal(mock.calls.filter(c => c.method === 'events.poll').length, beforeAgain, 'no second fetch')
+
+  // signal.aborted before the call → []
+  assert.deepEqual(plain(await mentionSource.candidates(session, { query: 'Linux', signal: { aborted: true } })), [])
+  // signal.aborted after the fallback fetch → []
+  __resetMentionCache()
+  const abortedAfter = { aborted: false }
+  const p = mentionSource.candidates(session, { query: 'Linux', signal: abortedAfter })
+  abortedAfter.aborted = true
+  assert.deepEqual(plain(await p), [], 'aborted after the fetch returns []')
+  __resetMentionCache()
+})
+
+test('@ trigger source: onPick returns a chip insert whose ref/clipboardText are the full @token; Chinese names work; appearance undefined', () => {
+  const { exports } = loadBundle()
+  const { mentionSource } = exports.__test
+  const pick = (item) => mentionSource.onPick({ candidate: { name: item.token, value: JSON.stringify({ kind: item.kind || 'device', token: item.token, label: item.token, deviceId: item.deviceId || '', id: item.id || '' }) } })
+  const win = pick({ token: 'Windows', kind: 'device', deviceId: 'peer-1' })
+  assert.equal(win.insert.source, 'pluribus')
+  assert.equal(win.insert.label, 'Windows')
+  assert.equal(win.insert.ref, '@Windows')
+  assert.equal(win.insert.clipboardText, '@Windows')
+  assert.ok(win.insert.clipboardText.startsWith('@'))
+  assert.equal(win.insert.appearance, undefined, 'no appearance → @ marker renders')
+  const cn = pick({ token: 'GO之飞鱼', kind: 'device', deviceId: 'peer-2' })
+  assert.equal(cn.insert.label, 'GO之飞鱼')
+  assert.equal(cn.insert.clipboardText, '@GO之飞鱼')
+  assert.equal(cn.insert.ref, '@GO之飞鱼')
+  assert.equal(cn.insert.appearance, undefined)
+  const grp = pick({ token: '前端组', kind: 'group', id: 'group-fe' })
+  assert.equal(grp.insert.clipboardText, '@前端组')
+  // malformed/empty candidate → undefined, never throws
+  assert.equal(mentionSource.onPick({ candidate: { name: '' } }), undefined)
+  assert.equal(mentionSource.onPick({ candidate: { name: 'X', value: '{bad json' } }).insert.clipboardText, '@X')
+  // codec round-trips the ref
+  assert.equal(mentionSource.codec.clipboardText('@Windows'), '@Windows')
+  return mentionSource.codec.serialize('@Windows').then(v => assert.equal(v, '@Windows'))
+})
+
+test('@ trigger source lexicon: only pure-ASCII names/ids; malformed snapshots never clear a good cache; listener notified on change and unsubscribe stops it', () => {
+  const { exports } = loadBundle()
+  const { mentionLexicon, noteMentionCache, subscribeMentionLexicon, __resetMentionCache } = exports.__test
+  __resetMentionCache()
+  assert.deepEqual(plain(mentionLexicon()), [])
+  const good = {
+    status: { deviceId: 'dev-self', deviceName: 'MacBook' },
+    peers: [{ deviceId: 'peer-1', name: 'Windows' }, { deviceId: 'peer-2', name: 'Linux' }, { deviceId: 'peer-3', name: 'GO之飞鱼' }],
+    groups: [{ id: 'group-fe', name: '前端组', memberDeviceIds: ['dev-self'] }, { id: 'g-en', name: 'frontend', memberDeviceIds: [] }, { id: 'g-local', name: '本地', memberDeviceIds: [] }],
+  }
+  const events = []
+  const off = subscribeMentionLexicon({}, () => events.push('changed'))
+  assert.equal(noteMentionCache(good), true, 'valid snapshot updates cache')
+  const lex = plain(mentionLexicon())
+  for (const name of ['MacBook', 'dev-self', 'Windows', 'peer-1', 'Linux', 'peer-2', 'frontend']) assert.ok(lex.includes(name), `includes ${name}`)
+  for (const bad of ['前端组', '本地', 'GO之飞鱼', '全体成员', 'Linux Box', '']) assert.equal(lex.includes(bad), false, `excludes ${JSON.stringify(bad)}`)
+  assert.equal(events.length, 1, 'listener called when the cache changed')
+  // same snapshot → no notification
+  assert.equal(noteMentionCache(good), false, 'identical snapshot is a no-op')
+  assert.equal(events.length, 1)
+  // malformed snapshots must NEVER clear the good cache/lexicon
+  const lexBefore = plain(mentionLexicon())
+  for (const bad of [{ peers: 'x', groups: null, status: null }, { peers: null }, { groups: 'oops' }, null, undefined, 'nope', { peers: [{ deviceId: 5 }, null, 'x'], status: { deviceId: 7 } }]) {
+    noteMentionCache(bad)
+    assert.deepEqual(plain(mentionLexicon()), lexBefore, `malformed snapshot ${JSON.stringify(bad)} keeps the good lexicon`)
+  }
+  // a valid change notifies; unsubscribe stops further notifications
+  noteMentionCache({ peers: [{ deviceId: 'peer-9', name: 'Windows' }] })
+  assert.equal(events.length, 2, 'listener called on a real change')
+  off()
+  noteMentionCache({ peers: [{ deviceId: 'peer-9', name: 'Windows' }, { deviceId: 'peer-10', name: 'Box' }] })
+  assert.equal(events.length, 2, 'unsubscribed listener is not called')
+  // lexicon() is synchronous, side-effect free and returns a stable frozen array
+  const lex1 = mentionLexicon()
+  assert.equal(mentionLexicon(), lex1, 'same array reference between cache updates')
+  assert.ok(Object.isFrozen(lex1))
+  // warm(): fire-and-forget once, guarded
+  __resetMentionCache()
+  return (async () => {
+    const mock = createMockHost()
+    const { ctx } = makeTriggerCtx({ rpc: mock.rpc })
+    exports.apply(ctx)
+    const { mentionSource } = exports.__test
+    mentionSource.warm({ sessionId: 'sess-1' })
+    mentionSource.warm({ sessionId: 'sess-1' })
+    await sleep(20)
+    assert.equal(mock.calls.filter(c => c.method === 'events.poll').length, 1, 'warm fetches once (concurrency/done guard)')
+    assert.ok(plain(mentionLexicon()).includes('Windows'), 'warm populated the lexicon')
+    __resetMentionCache()
+  })()
+})
+
+test('@ trigger source: noteMentionCache is fed by call(events.poll) (poll snapshot updates lexicon automatically)', async () => {
+  const mock = createMockHost()
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    const { mentionLexicon, __resetMentionCache } = rt.exports.__test
+    const lex = plain(mentionLexicon())
+    assert.ok(lex.includes('Windows') && lex.includes('MacBook'), 'events.poll fed the mention cache')
+    assert.ok(!lex.includes('前端组'), 'non-ASCII names excluded')
+    __resetMentionCache()
+  } finally { rt.unmount() }
+})
+
+// ================================================================ personal info card (account remote)
+
+test('personal info: logged-in shows name + id + avatar img; avatar onError falls back to initial circle', async () => {
+  const mock = createMockHost()
+  const account = {
+    async getState() { return { ok: true, value: { status: 'credential-stored', links: {}, attempt: null } } },
+    async getProfile(meta) {
+      assert.equal(meta.version, 'unknown')
+      assert.equal(typeof meta.locale, 'string')
+      assert.equal(typeof meta.timezoneOffsetSeconds, 'number')
+      return { ok: true, value: { status: 'ready', value: { id: 'acct-42', name: '张三', contact: 'z@example.com', avatarUrl: 'https://cdn.example/avatar.png' } } }
+    },
+  }
+  const rt = mountSlot('main', { rpc: mock.rpc, service: { remote: { account } } })
+  try {
+    const tree = await rt.settle(30)
+    const text = textOf(tree)
+    assert.ok(text.includes('个人信息'), 'personal section')
+    assert.ok(text.includes('张三'), 'profile name shown')
+    assert.ok(text.includes('acct-42'), 'user id shown')
+    const img = findAll(tree, n => n.type === 'img')[0]
+    assert.ok(img, 'avatar img rendered')
+    assert.equal(img.props.src, 'https://cdn.example/avatar.png')
+    assert.equal(typeof img.props.onError, 'function')
+    img.props.onError()
+    await rt.settle(20)
+    assert.equal(findAll(rt.tree, n => n.type === 'img').length, 0, 'img removed after onError')
+    const fallback = findAll(rt.tree, n => n.type === 'span' && String(n.props.className).includes('pluribus-source-avatar'))[0]
+    assert.ok(fallback, 'initial circle fallback shown')
+    assert.equal(textOf(fallback).trim(), '张')
+    // 扫描添加 button is present and clickable without throwing
+    const scan = buttonsByText(rt.tree, '扫描添加')[0]
+    assert.ok(scan, 'scan-to-add button present')
+    assert.doesNotThrow(() => scan.props.onClick())
+  } finally { rt.unmount() }
+})
+
+test('personal info: signed-out / profile failed / account service missing / getState throws all render their state without blocking other sections', async () => {
+  const mock = createMockHost()
+  const cases = [
+    ['signed-out', { async getState() { return { ok: true, value: { status: 'signed-out', links: {}, attempt: null } } } }, '未登录'],
+    ['failed', { async getState() { return { ok: true, value: { status: 'credential-stored' } } }, async getProfile() { return { ok: true, value: { status: 'failed' } } } }, '读取账号资料失败'],
+    ['getState-throws', { async getState() { throw new Error('boom') } }, '账号不可用'],
+    ['remote-error', { async getState() { return { ok: false, error: { code: 'x' } } } }, '账号不可用'],
+  ]
+  for (const [label, account, expected] of cases) {
+    const rt = mountSlot('main', { rpc: mock.rpc, service: { remote: { account } } })
+    try {
+      const tree = await rt.settle(30)
+      const text = textOf(tree)
+      assert.ok(text.includes('个人信息'), `${label}: personal section present`)
+      assert.ok(text.includes(expected), `${label}: shows ${expected}`)
+      assert.ok(text.includes('发布计划'), `${label}: other sections still render`)
+    } finally { rt.unmount() }
+  }
+  // account service missing entirely
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    const tree = await rt.settle(30)
+    assert.ok(textOf(tree).includes('账号不可用'), 'missing account service → 账号不可用')
+    assert.ok(textOf(tree).includes('发布计划'), 'other sections unaffected')
+  } finally { rt.unmount() }
+  // loadPersonalProfile pure: null account
+  const { loadPersonalProfile } = loadBundle().exports.__test
+  assert.deepEqual(plain(await loadPersonalProfile(null, 'zh', '1')), { state: 'unavailable' })
+})
+
+test('personal info: raw (unwrapped) account results are tolerated and the name falls back to contact', async () => {
+  const mock = createMockHost()
+  const account = {
+    async getState() { return { status: 'credential-stored', links: {}, attempt: null } },
+    async getProfile() { return { status: 'ready', value: { id: null, name: null, contact: 'only-contact@example.com' } } },
+  }
+  const rt = mountSlot('main', { rpc: mock.rpc, service: { remote: { account } } })
+  try {
+    const tree = await rt.settle(30)
+    const text = textOf(tree)
+    assert.ok(text.includes('only-contact@example.com'), 'name falls back to contact')
+    assert.ok(findAll(tree, n => n.type === 'span' && String(n.props.className).includes('pluribus-personal-avatar')).length === 1, 'initial placeholder circle (no avatarUrl)')
+  } finally { rt.unmount() }
+})
+
+test('pairCardState / incomingInviteOf / outgoingInviteOf: pure two-mode view model helpers', () => {
+  const { pairCardState, incomingInviteOf, outgoingInviteOf } = loadBundle().exports.__test
+  const incomingPending = { inviteId: 'i1', status: 'pending', from: { name: 'Linux Box', deviceId: 'p1' }, expiresAt: Date.now() + 60000 }
+  const incomingAccepted = { ...incomingPending, inviteId: 'i2', status: 'accepted', code: '333333' }
+  const ip = pairCardState(incomingPending, { kind: 'incoming' })
+  assert.equal(ip.kind, 'incoming')
+  assert.equal(ip.showCode, false, 'invitee shows no code before accept')
+  assert.equal(ip.canTypeCode, false, 'invitee never types a code')
+  assert.equal(ip.name, 'Linux Box')
+  const ia = pairCardState(incomingAccepted, { kind: 'incoming' })
+  assert.equal(ia.showCode, true)
+  assert.equal(ia.code, '333333')
+  assert.equal(ia.canTypeCode, false)
+
+  const outgoingPending = { inviteId: 'o1', status: 'pending', to: { name: 'Windows', deviceId: 'p2' }, expiresAt: Date.now() + 60000 }
+  const op = pairCardState(outgoingPending, { kind: 'outgoing', code: '111111' })
+  assert.equal(op.showCode, false, 'inviter never shows a code')
+  assert.equal(op.canTypeCode, false, 'cannot type before accept')
+  assert.equal(op.canSubmit, false, 'cannot submit before accept')
+  const oa = pairCardState({ ...outgoingPending, status: 'accepted' }, { kind: 'outgoing', code: '111111' })
+  assert.equal(oa.canTypeCode, true)
+  assert.equal(oa.canSubmit, true)
+  assert.equal(oa.showCode, false)
+  assert.equal(pairCardState({ ...outgoingPending, status: 'accepted' }, { kind: 'outgoing', code: '  ' }).canSubmit, false, 'empty code cannot submit')
+  assert.equal(pairCardState({ ...outgoingPending, status: 'accepted' }, { kind: 'outgoing', code: '111111', nowMs: Date.now() + 120000 }).expired, true)
+
+  // picking the first non-dismissed invite; outgoing helper mirrors it
+  const state = { pendingInvites: [incomingPending, incomingAccepted], outgoingInvites: [outgoingPending] }
+  assert.equal(incomingInviteOf(state, []).inviteId, 'i1')
+  assert.equal(incomingInviteOf(state, ['i1']).inviteId, 'i2', 'dismissed invite skipped')
+  assert.equal(incomingInviteOf({ pendingInvites: [incomingPending] }, ['i1']), null)
+  assert.equal(outgoingInviteOf(state, []).inviteId, 'o1')
+  assert.equal(outgoingInviteOf(state, ['o1']), null)
+  assert.equal(incomingInviteOf(null, null), null)
+  assert.equal(outgoingInviteOf({}, null), null)
+
+  // accountClientMetadata: version fallback + negative-west timezone offset in seconds
+  const { accountClientMetadata } = loadBundle().exports.__test
+  const meta = accountClientMetadata('zh', undefined)
+  assert.equal(meta.version, 'unknown')
+  assert.equal(meta.locale, 'zh')
+  assert.equal(meta.timezoneOffsetSeconds, -new Date().getTimezoneOffset() * 60)
+  assert.equal(accountClientMetadata('en', '0.3.0').version, '0.3.0')
 })

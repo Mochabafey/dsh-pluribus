@@ -87,9 +87,9 @@ test('legacy xdev-* signatures still verify (message + LAN hello), forgeries sti
   // Legacy LAN hello signature is accepted too.
   const ts = Date.now()
   const legacySig = cryptoSign(null, Buffer.from(PluribusCore.lanHelloChallenges(b.deviceId, ts)[1]), b.state.deviceKey.privateKey).toString('base64')
-  assert.equal(a.acceptLanHello(b.deviceId, { ts, sig: legacySig, card: { name: 'B', publicKey: b.card().publicKey } }), true)
+  assert.deepEqual(a.acceptLanHello(b.deviceId, { ts, sig: legacySig, card: { name: 'B', publicKey: b.card().publicKey } }), { ok: true, reason: '' })
   // A random signature under neither challenge is rejected.
-  assert.equal(a.acceptLanHello(b.deviceId, { ts, sig: Buffer.from('nope').toString('base64') }), false)
+  assert.deepEqual(a.acceptLanHello(b.deviceId, { ts, sig: Buffer.from('nope').toString('base64') }), { ok: false, reason: 'bad-signature' })
 })
 
 // ---------------------------------------------------------------------------

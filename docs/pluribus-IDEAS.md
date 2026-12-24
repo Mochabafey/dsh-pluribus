@@ -15,10 +15,18 @@
 - [x] v3 返工：原生会话承载（删除 conversation.view / header capsule，新增 @ 按钮/成员浮层/来源头/placeholder/dock/配对弹窗）；`@` 派发（文本任务 + 白名单 `/指令` 静默执行）；原生 `user/message` 上行 + 对端下行 + `turn/end` 回复同步；UDP 自动发现 + 邀请配对 + 等待配对弹窗；管理页重写（配对/设备/分组/房间/任务/设置，二次确认）；分组 sync LWW；`room.delete`/`room.kick`/`peer.remove`/blocked；工具 18 个；RPC 新增；`/pluribus` 命令；DSH Go 单入口 + 四区面板 + on(id)；设备名 hostname/重名后缀/`dispatchPolicy: confirm`→`auto` 迁移。
 - [x] 全量 **295/295**（基线 168）。
 
+## 已完成（v0.3.0 配对重做 + @ 蓝色，2026-12-24）
+
+- [x] **配对重做（一端出码、一端输码）**：邀请流程改为被邀请方点「同意」后出码、邀请方输一次码并拨号；pair.accept/pair.reject 走 UDP 单播（discovery.respond），不再走 sendFrame；acceptLanHello 返回 `{ok,reason}` 并逐条 log.warn + lan.reject 回传原因；lan.js dialing 键加 pairCode、配对拨号 8s；`pair.respond` 不再收码/不 lan.connect，`pair.dial` 新 RPC、`events.poll.outgoingInvites`；TTL 统一 10 分钟；`lanPairState` 区分 expired/burned；`GET /pair` 自包含 HTML（只回显 URL 参数）；二维码改 http 链接；配对卡「刷新/固定/10 分钟轮换/进行中邀请不换码」；个人信息卡（ctx.remote.account 只读）；DSH Go 配对卡三态 + 粘贴 URL（没有摄像头扫码）。
+- [x] **@ 提及变蓝**：client.js 在嵌套 `ctx.inject(['inputTriggers'])` 注册 pluribus InputTriggerSource（onPick 插入 ReferenceChip：ref/label/clipboardText=`@名字`，无 appearance → @ 标记；lexicon 只给纯 ASCII 名字/deviceId；subscribeLexicon 缓存变化通知；warm 预热一次）。我们自己的 @ 按钮/成员浮层保持纯文本插入不变。
+- [x] 全量 **427/427**（基线 311，新增 116）。
+- [ ] **下一轮（手稿第 4 张协作页，未做）**：@ 选择器多选累积到「已被选择」、可同时给多个 agent 派发、「经理」汇总、锁定开关；以及把成员浮层的纯文本插入改成 chip 插入（需要 session 作用域 ctx，本轮只做了原生 @ 菜单的 chip）。
+
 ## 待验证 / 待办（v0.3.0 之后）
 
 - [ ] 双端实机验收：对端 Linux 192.168.5.62:8788 当前离线。需：同网段 → 管理页发现对方 → 邀请配对 → 对方弹窗填码 → 成功自动消失进默认「同乐者」房 → 原生输入 → 对端收到 → `@` 派发 → 结果回显；再验改名、踢出、删房间、分组、错误配对码重试。
-- [ ] DSH Go 真实 bridge 验证：`on('pluribus-open')`、v2 form 提交字段（event.value.values / data.form.*）、扫码（当前无 camera/scan capability，走地址+码降级）。无 bridge/adb/源码 → 仅单测与上游 check.mjs 通过。
+- [ ] DSH Go 真实 bridge 验证：`on('pluribus-open')`、v2 form 提交字段（event.value.values / data.form.*）、扫码（当前无 camera/scan capability，走地址+码降级）；**邀请到达时把面板顶到前台**：bridge 只暴露 panel/on/refresh，没有 open/emit API，目前只能 refresh 重取视图、不能置前（待 bridge 提供）。
+- [ ] 真机验收配对重做 + @ 蓝色：手机↔电脑双向邀请各只输一次码；故意错码/不生成码/拉黑时桌面日志出现对应原因；手机点邀请条目不再拒绝；`/pair` 页面手机相机扫码可打开；配对卡固定/取消/手动刷新/10 分钟自动刷新；个人信息卡；原生 @ 菜单多出 pluribus 分组的观感、chip 整颗删除、提交后 chip 展开的 mention 仍能解析、手输中文名仍白字。
 - [ ] 客户端 UI 人工目检（`@` 浮层在真实 composer 内的定位/portal、来源头时间、pair 弹窗样式）；需要刷新 Web GUI。
 - [ ] UDP 广播在本机 EHOSTUNREACH（255.255.255.255 广播失败）→ 实际局域网环境确认发现可用；不可用则依赖手动 IP+配对码。
 

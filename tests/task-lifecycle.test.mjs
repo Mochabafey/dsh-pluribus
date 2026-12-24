@@ -13,7 +13,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { PluribusCore } from '../src/host/core.js'
-import { MSG, TASK, FRAME } from '../src/shared/protocol.js'
+import { MSG, TASK, FRAME, PAIR_CODE_TTL_MS, PAIR_INVITE_TTL_MS } from '../src/shared/protocol.js'
+import { DEFAULT_INVITE_TTL_MS } from '../src/host/discovery.js'
 
 const SELF_NAME = 'Local-Test'
 const PEER_ID = 'peer-a'
@@ -1206,7 +1207,7 @@ test('2.2 blockDevice：断 LAN、移出 peers/房间/分组、写 blocked、广
   assert.equal(core.state.groups[g.id].memberDeviceIds.includes('p1'), false)
   assert.equal(eventsOf(core, FRAME.peerBlocked).some(f => f.deviceId === 'p1'), true)
   // blocked 过滤
-  assert.equal(core.acceptLanHello('p1', { name: 'P1' }), false)
+  assert.deepEqual(core.acceptLanHello('p1', { name: 'P1' }), { ok: false, reason: 'blocked' })
   await core.onPeerFrame('p1', { type: FRAME.roomMessage, roomId: room.id, message: { id: 'b1', seq: 10, sender: { deviceId: 'p1', name: 'P1', kind: 'human' }, text: 'blocked', mentions: [] } })
   assert.equal(core.roomMessages(room.id).some(m => m.id === 'b1'), false)
   // relay welcome/devices 不复活 blocked 设备（也不清 blocked 数组）
@@ -1243,8 +1244,8 @@ test('2.2 removePeer = 解除配对：清理 + 通知对方 peer.removed，但�
   assert.equal(eventsOf(core, FRAME.peerRemoved).some(f => f.deviceId === 'p1'), true, '对方会被告知解除配对')
   assert.equal(eventsOf(core, FRAME.peerBlocked).length, 0, '不广播拉黑')
   // Not blocked: it can pair again (with a fresh code, as any unknown device).
-  assert.equal(core.acceptLanHello('p1', { name: 'P1' }), false, '未知设备必须带配对码')
-  assert.equal(core.acceptLanHello('p1', { name: 'P1', pairCode: core.newLanPairCode() }), true, '解除配对后可重新配对')
+  assert.deepEqual(core.acceptLanHello('p1', { name: 'P1' }), { ok: false, reason: 'no-code-open' }, '未知设备必须带配对码')
+  assert.deepEqual(core.acceptLanHello('p1', { name: 'P1', pairCode: core.newLanPairCode() }), { ok: true, reason: '' }, '解除配对后可重新配对')
   assert.equal(core.state.peers.p1?.name, 'P1')
 
   // The other side forgets us without blocking (对称清理，不拉黑).
@@ -1292,4 +1293,37 @@ test('2.2 onPeerFrame 新 case：group.sync 合并、room.deleted / room.memberR
   const before = Object.keys(core.state.tasks).length
   await core.onPeerFrame('p2', { type: FRAME.dispatch, taskId: 'blocked-task', roomId: 'r-kick', kind: 'text', instruction: 'x', from: { deviceId: 'p2', name: 'P2' }, depth: 0 })
   assert.equal(Object.keys(core.state.tasks).length, before)
+})
+
+// ---------------------------------------------------------------------------
+// Pairing TTL alignment: code, invite and discovery default are all 10 minutes.
+// ---------------------------------------------------------------------------
+
+test('配对 TTL 对齐：PAIR_CODE_TTL_MS === PAIR_INVITE_TTL_MS === DEFAULT_INVITE_TTL_MS === 10 分钟，新码/新邀请都按它计时', async (t) => {
+  assert.equal(PAIR_CODE_TTL_MS, 10 * 60 * 1000)
+  assert.equal(PAIR_INVITE_TTL_MS, 10 * 60 * 1000)
+  assert.equal(DEFAULT_INVITE_TTL_MS, 10 * 60 * 1000)
+  assert.equal(PAIR_INVITE_TTL_MS, PAIR_CODE_TTL_MS)
+  assert.equal(DEFAULT_INVITE_TTL_MS, PAIR_CODE_TTL_MS)
+  const { core } = await startHarness(t)
+  // newLanPairCode stamps expiresAt = now + PAIR_CODE_TTL_MS.
+  const before = Date.now()
+  const code = core.newLanPairCode({ force: true })
+  assert.match(code, /^\d{6}$/)
+  const delta = core.state.lanPairCodeExpiresAt - before
+  assert.ok(delta >= PAIR_CODE_TTL_MS && delta <= PAIR_CODE_TTL_MS + 2000, `code TTL ≈ 10 min (got ${delta}ms)`)
+  assert.equal(core.pairInfo().expiresAt, core.state.lanPairCodeExpiresAt)
+  assert.equal(core.status().lanPairState, 'open')
+  assert.equal(core.status().lanPairExpiresIn > 590 && core.status().lanPairExpiresIn <= 600, true)
+  // invitePair sends expiresAt = now + PAIR_INVITE_TTL_MS.
+  let sentPayload = null
+  core.discovery = {
+    started: true,
+    list: () => [{ deviceId: 'd-b', name: 'B', host: '127.0.0.1', port: 9999, lanPort: 8788, lanAddrs: ['127.0.0.1'], pairFlow: 'inviter-codes' }],
+    invite: (id, payload) => { sentPayload = payload; return { type: 'pair.invite', ...payload } },
+  }
+  const beforeInvite = Date.now()
+  const res = core.invitePair({ deviceId: 'd-b' })
+  assert.equal(sentPayload.expiresAt - beforeInvite >= PAIR_INVITE_TTL_MS && sentPayload.expiresAt - beforeInvite <= PAIR_INVITE_TTL_MS + 2000, true, 'invite TTL ≈ 10 min')
+  assert.equal(core.state.pendingInvites[res.inviteId].expiresAt, sentPayload.expiresAt)
 })

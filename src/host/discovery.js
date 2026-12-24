@@ -4,7 +4,7 @@
  * Every device that runs the LAN listener broadcasts a small UDP beacon every
  * `intervalMs` (default 5s) on `discoveryPort` (default 8789):
  *
- *   { v:1, type:'pluribus.beacon', deviceId, name, platform, lanPort, lanAddrs:[...], ts }
+ *   { v:1, type:'pluribus.beacon', deviceId, name, platform, lanPort, lanAddrs:[...], ts, pairFlow?:'inviter-codes' }
  *
  * Beacons are **untrusted**: they are only a hint for the UI ("this device is
  * around, here is its LAN endpoint"). They must never be treated as pairing or
@@ -14,10 +14,27 @@
  * A device may send a unicast `pair.invite` datagram to the beacon's source
  * endpoint (same UDP socket, same port):
  *
- *   { type:'pair.invite', inviteId, from:{deviceId,name,platform,lanPort,lanAddrs}, expiresAt }
+ *   { type:'pair.invite', inviteId, from:{deviceId,name,platform,lanPort,lanAddrs}, expiresAt, flow?:'inviter-codes' }
  *
- * Receiving an invite only triggers a UI prompt (`core.onPairInvite`); accepting
- * it still requires the code (`lan.hello.pairCode`).
+ * Receiving an invite only triggers a UI prompt (`core.onPairInvite`). Pairing
+ * has exactly ONE code side: the INVITED device generates and shows the 6-digit
+ * code and only clicks Accept; the INVITER types that code and dials. So on
+ * accept (or reject) the invited device answers the source endpoint of the
+ * invite — the `meta` passed to `core.onPairInvite` — with a unicast datagram:
+ *
+ *   { type:'pair.accept', inviteId, from:{deviceId,name,platform,lanPort,lanAddrs}, expiresAt }
+ *   { type:'pair.reject', inviteId, from:{deviceId,name}, expiresAt }
+ *
+ * These cannot travel as LAN/relay frames yet: at that moment the two devices
+ * do not share a LAN or relay connection. `pair.accept` describes the ACCEPTOR
+ * (the invited side showing the code) and carries its own dialable LAN endpoint:
+ * `from.lanPort` must be a valid TCP port (1..65535) and `from.lanAddrs` a valid
+ * address list, otherwise the datagram is ignored. The inviter then dials that
+ * endpoint with the code shown on the invited side, sent in `lan.hello.pairCode`.
+ * `pair.reject` needs no endpoint; it keeps only `from.deviceId` + `from.name`.
+ *
+ * Both replies are sent with `discovery.respond({ host, port }, payload)` to the
+ * invite's source endpoint (`meta.host` / `meta.port`).
  *
  * Public API (used by core.js):
  *
@@ -29,11 +46,14 @@
  *   discovery.list()                   // -> [{deviceId,name,platform,lanPort,lanAddrs,lastSeen,host,port}]
  *   discovery.invite(deviceId, payload?) // -> invite object | null
  *   discovery.invitePair({ deviceId })   // same as invite(deviceId)
+ *   discovery.respond(target, payload)   // -> boolean; unicast payload to target {host,port}
  *
  * Core hooks consulted (all optional):
  *   core.deviceId, core.deviceName, core.lanPort, core.lanAddrs   -> beacon contents
  *   core.onDiscoveryBeacon(record)                                 -> a valid beacon arrived
  *   core.onPairInvite(invite, meta)                                -> valid pair.invite (meta {host,port})
+ *   core.onPairAccept(invite, meta)                                -> valid pair.accept (meta {host,port})
+ *   core.onPairReject(invite, meta)                                -> valid pair.reject (meta {host,port})
  *   core.onDiscoveryChange(list)                                   -> discovered list changed
  *
  * The invite payload may carry `{ inviteId, expiresAt, from }` from core; any
@@ -47,10 +67,12 @@ import { networkInterfaces } from 'node:os'
 
 export const BEACON_TYPE = 'pluribus.beacon'
 export const PAIR_INVITE_TYPE = 'pair.invite'
+export const PAIR_ACCEPT_TYPE = 'pair.accept'
+export const PAIR_REJECT_TYPE = 'pair.reject'
 export const DISCOVERY_PORT = 8789
 export const DEFAULT_INTERVAL_MS = 5_000
 export const DEFAULT_TTL_MS = 15_000
-export const DEFAULT_INVITE_TTL_MS = 5 * 60 * 1000
+export const DEFAULT_INVITE_TTL_MS = 10 * 60 * 1000 // = PAIR_INVITE_TTL_MS (10 min, see protocol.js)
 export const MAX_UDP_MESSAGE = 16 * 1024
 const MAX_ADDRS = 16
 
@@ -102,7 +124,13 @@ export function validateBeacon(input, { selfId = '', now = Date.now(), ttlMs = D
   if (typeof input.ts !== 'number' || !Number.isFinite(input.ts)) return null
   // Allow small clock skew in both directions, but reject stale or far-future beacons.
   if (Math.abs(now - input.ts) > ttlMs) return null
-  return { v: 1, type: BEACON_TYPE, deviceId, name, platform, lanPort, lanAddrs, ts: input.ts }
+  // Capability hint for the pairing flow: builds that understand "the INVITER
+  // types the invited device's code" advertise it; older builds omit it. The
+  // inviter UI uses its absence to say "old peer, use QR/manual" instead of
+  // silently waiting for an accept that will never come. Unknown values are
+  // dropped (treated as legacy), never trusted.
+  const pairFlow = input.pairFlow === 'inviter-codes' ? 'inviter-codes' : undefined
+  return { v: 1, type: BEACON_TYPE, deviceId, name, platform, lanPort, lanAddrs, ts: input.ts, ...(pairFlow ? { pairFlow } : {}) }
 }
 
 /** Validate an untrusted pair.invite datagram. Returns a normalized invite or null. */
@@ -127,10 +155,84 @@ export function validatePairInvite(input, { selfId = '', now = Date.now() } = {}
   }
   if (typeof input.expiresAt !== 'number' || !Number.isFinite(input.expiresAt)) return null
   if (input.expiresAt <= now) return null
+  // Flow hint: `inviter-codes` means the INVITER types the invited device's code
+  // after the invited device accepts and shows one. Older builds omit it (or send
+  // nothing) — the inviter UI must then offer the legacy/QR/manual route instead
+  // of silently waiting. Any other value is simply dropped (treated as legacy).
+  const flow = input.flow === 'inviter-codes' ? 'inviter-codes' : undefined
   return {
     type: PAIR_INVITE_TYPE,
     inviteId,
     from: { deviceId: fromId, name: fromName, platform: fromPlatform, lanPort: fromPort, lanAddrs: fromAddrs },
+    expiresAt: input.expiresAt,
+    ...(flow ? { flow } : {}),
+  }
+}
+
+/**
+ * Optional display string (name/platform), normalized exactly like
+ * validatePairInvite: absent -> '', otherwise trimmed and truncated to maxLength;
+ * any other type is rejected.
+ */
+function cleanOptionalString(value, maxLength) {
+  if (value === undefined) return ''
+  if (typeof value !== 'string') return null
+  return value.trim().slice(0, maxLength)
+}
+
+/**
+ * Validate an untrusted pair.accept datagram. Returns a normalized accept or null.
+ * `from` is the ACCEPTOR (the invited side that shows the code and will receive
+ * the dial): its lanPort and lanAddrs must be present and valid so the inviter
+ * can dial it.
+ */
+export function validatePairAccept(input, { selfId = '', now = Date.now() } = {}) {
+  if (!isPlainObject(input)) return null
+  if (input.type !== PAIR_ACCEPT_TYPE) return null
+  const inviteId = cleanString(input.inviteId, 128)
+  if (!inviteId) return null
+  if (!isPlainObject(input.from)) return null
+  const fromId = cleanString(input.from.deviceId, 128)
+  if (!fromId || (selfId && fromId === selfId)) return null
+  const fromName = cleanOptionalString(input.from.name, 64)
+  if (fromName === null) return null
+  const fromPlatform = cleanOptionalString(input.from.platform, 32)
+  if (fromPlatform === null) return null
+  const fromPort = cleanPort(input.from.lanPort)
+  if (!fromPort) return null
+  const fromAddrs = cleanAddressList(input.from.lanAddrs)
+  if (!fromAddrs) return null
+  if (typeof input.expiresAt !== 'number' || !Number.isFinite(input.expiresAt)) return null
+  if (input.expiresAt <= now) return null
+  return {
+    type: PAIR_ACCEPT_TYPE,
+    inviteId,
+    from: { deviceId: fromId, name: fromName, platform: fromPlatform, lanPort: fromPort, lanAddrs: fromAddrs },
+    expiresAt: input.expiresAt,
+  }
+}
+
+/**
+ * Validate an untrusted pair.reject datagram. Returns a normalized reject or null.
+ * A reject dials nothing, so only deviceId + name are kept; any other `from`
+ * fields (e.g. lanPort/lanAddrs) are ignored.
+ */
+export function validatePairReject(input, { selfId = '', now = Date.now() } = {}) {
+  if (!isPlainObject(input)) return null
+  if (input.type !== PAIR_REJECT_TYPE) return null
+  const inviteId = cleanString(input.inviteId, 128)
+  if (!inviteId) return null
+  if (!isPlainObject(input.from)) return null
+  const fromId = cleanString(input.from.deviceId, 128)
+  if (!fromId || (selfId && fromId === selfId)) return null
+  const fromName = cleanOptionalString(input.from.name, 64)
+  if (fromName === null) return null
+  if (typeof input.expiresAt !== 'number' || !Number.isFinite(input.expiresAt)) return null
+  if (input.expiresAt <= now) return null
+  return {
+    type: PAIR_REJECT_TYPE,
+    inviteId,
+    from: { deviceId: fromId, name: fromName },
     expiresAt: input.expiresAt,
   }
 }
@@ -295,6 +397,7 @@ export class DiscoveryService {
       lanPort,
       lanAddrs,
       ts: now,
+      pairFlow: 'inviter-codes',
     }
   }
 
@@ -337,6 +440,25 @@ export class DiscoveryService {
       this._sendError(host, port, error)
       return false
     }
+  }
+
+  /**
+   * Send one unicast UDP datagram to `target` ({ host, port }).
+   * Used to answer a received pair.invite: the invited side sends its
+   * pair.accept / pair.reject to the invite's source endpoint (`meta.host` and
+   * `meta.port` from core.onPairInvite). The payload is serialized as-is and
+   * never mutated. Returns true when the datagram was handed to the socket;
+   * false for an invalid target or when the service is not running.
+   */
+  respond(target, payload) {
+    if (!this.started || !this.socket) return false
+    if (!isPlainObject(target)) return false
+    if (typeof target.host !== 'string') return false
+    const host = target.host.trim()
+    if (!host || host.length > 255 || /[\u0000-\u001f\u007f\s]/.test(host)) return false
+    const port = cleanPort(target.port)
+    if (!port) return false
+    return this._send(payload, host, port)
   }
 
   /** Broadcast the current beacon (no-op when the LAN listener has no port yet). */
@@ -385,6 +507,8 @@ export class DiscoveryService {
         ts: beacon.ts,
         host: rinfo?.address || '',
         port: rinfo?.port || beacon.lanPort,
+        // '' means an older build (no `pairFlow` in its beacon) → inviter UI degrades.
+        pairFlow: beacon.pairFlow || '',
       }
       this.discovered.set(beacon.deviceId, record)
       try { this.onBeacon?.(record) } catch { /* ignore */ }
@@ -397,6 +521,22 @@ export class DiscoveryService {
       if (!invite) return
       try { this.core?.onPairInvite?.(invite, { host: rinfo?.address || '', port: rinfo?.port || 0 }) } catch (error) {
         this.log?.warn?.(`[pluribus] pair invite handler failed: ${error?.message || error}`)
+      }
+      return
+    }
+    if (msg.type === PAIR_ACCEPT_TYPE) {
+      const invite = validatePairAccept(msg, { selfId: String(this.core?.deviceId || ''), now })
+      if (!invite) return
+      try { this.core?.onPairAccept?.(invite, { host: rinfo?.address || '', port: rinfo?.port || 0 }) } catch (error) {
+        this.log?.warn?.(`[pluribus] pair accept handler failed: ${error?.message || error}`)
+      }
+      return
+    }
+    if (msg.type === PAIR_REJECT_TYPE) {
+      const invite = validatePairReject(msg, { selfId: String(this.core?.deviceId || ''), now })
+      if (!invite) return
+      try { this.core?.onPairReject?.(invite, { host: rinfo?.address || '', port: rinfo?.port || 0 }) } catch (error) {
+        this.log?.warn?.(`[pluribus] pair reject handler failed: ${error?.message || error}`)
       }
     }
   }
@@ -424,6 +564,9 @@ export class DiscoveryService {
       from,
       expiresAt: Number.isFinite(payload?.expiresAt) ? Number(payload.expiresAt) : now + DEFAULT_INVITE_TTL_MS,
     }
+    // Optional flow hint (pairing rework): `inviter-codes` tells the invited side
+    // that the INVITER will type the code the invited side shows after accepting.
+    if (payload?.flow === 'inviter-codes') invite.flow = 'inviter-codes'
     if (invite.expiresAt <= now) invite.expiresAt = now + DEFAULT_INVITE_TTL_MS
     const host = record.host || record.lanAddrs?.[0]
     const port = record.port || record.lanPort
