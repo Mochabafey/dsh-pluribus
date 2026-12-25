@@ -36,6 +36,20 @@ const PAIR_FAILURE_TEXT = {
 function pairFailureMessage(reason) {
   return PAIR_FAILURE_TEXT[reason] || '无法连接到对方设备（地址不可达）'
 }
+/** User-facing (Chinese) message for a no-code `pair.probe` failure reason. */
+const PROBE_FAILURE_TEXT = {
+  'invalid-host-port': '请输入有效的 IP 和端口',
+  'lan-off': '本机局域网未监听',
+  timeout: '连接超时',
+  refused: '连接被拒绝（端口未开放）',
+  unreachable: '无法连接到对方设备（地址不可达）',
+  'bad-probe': '对方设备不支持搜索配对（可能版本较旧），请直接输入配对码',
+  self: '不能连接本机设备',
+}
+/** Chinese message for a probe failure reason (falls back to "unreachable"). */
+function probeFailureMessage(reason) {
+  return PROBE_FAILURE_TEXT[reason] || PROBE_FAILURE_TEXT.unreachable
+}
 /** Local-only status for an outbound mention task (TASK has no `sent` value). */
 const TASK_SENT = 'sent'
 const DEFAULT_COMMAND_WHITELIST = ['goal', 'plan']
@@ -97,6 +111,25 @@ function cleanDeviceName(name) {
   return next
 }
 
+/** Deterministic DSHO### id for a device (stable across restarts for the same state). */
+function profileUserIdFor(deviceId) {
+  const digest = createHash('sha256').update(String(deviceId ?? '')).digest()
+  return `DSHO${String(digest.readUInt32BE(0) % 1000).padStart(3, '0')}`
+}
+
+/** Coerce a persisted local profile into { userName, userId, avatar }; never throws. */
+function cleanProfile(raw, deviceId) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const stripControl = (value) => String(value).replace(/[\u0000-\u001f\u007f]/g, '')
+  const userName = typeof source.userName === 'string'
+    ? stripControl(source.userName).replace(/@/g, '').trim().slice(0, 32)
+    : ''
+  const rawId = typeof source.userId === 'string' ? source.userId.trim() : ''
+  const userId = /^DSHO\d{3}$/.test(rawId) ? rawId : profileUserIdFor(deviceId)
+  const avatar = typeof source.avatar === 'string' ? stripControl(source.avatar).trim().slice(0, 64) : ''
+  return { userName, userId, avatar }
+}
+
 /** Normalize a command whitelist: lowercase, dedupe, only [a-z0-9_-]. */
 function cleanCommandWhitelist(list) {
   if (!Array.isArray(list)) return null
@@ -114,6 +147,9 @@ const DEFAULT_STATE = () => ({
   version: 1,
   deviceId: randomUUID(),
   deviceName: '',
+  // Local, self-defined profile (NOT the DeepSeek account): used to tell
+  // devices/agents apart. userId is generated once and then kept stable.
+  profile: { userName: '', userId: '', avatar: '' },
   deviceKey: null,
   rooms: {},
   messages: {},       // roomId -> Message[]
@@ -581,6 +617,52 @@ export class PluribusCore {
       }
       return Boolean(ok)
     })
+  }
+
+  /**
+   * No-code probe ("搜索" step of pairing): dial `host:port` without a pairing
+   * code and learn the peer's deviceId + name + LAN endpoints. Never throws:
+   * every failure (including bad input and LAN-off) comes back as
+   * `{ ok:false, reason, error }` so the UI can show a message.
+   *
+   * Success: `{ ok:true, deviceId, name, lanPort, lanAddrs, endpoints }`.
+   * `endpoints` = lanAddrs × lanPort (empty when the peer reported lanPort 0 or
+   * no addresses; the UI can fall back to the host:port it dialed).
+   *
+   * Nothing here pairs, authenticates, or stores a peer: a probe only reads
+   * public LAN identity (the same fields a UDP beacon carries).
+   */
+  async probePair({ host, port, timeoutMs } = {}) {
+    const h = typeof host === 'string' ? host.trim() : ''
+    const rawPort = typeof port === 'string' ? port.trim() : port
+    const p = rawPort === '' || rawPort === null || rawPort === undefined ? NaN : Number(rawPort)
+    if (!h || !Number.isInteger(p) || p < 1 || p > 65535) {
+      return { ok: false, reason: 'invalid-host-port', error: probeFailureMessage('invalid-host-port') }
+    }
+    if (!this.lan?.started) {
+      return { ok: false, reason: 'lan-off', error: probeFailureMessage('lan-off') }
+    }
+    let res
+    try {
+      res = await this.lan.probe(h, p, Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0 ? { timeoutMs: Number(timeoutMs) } : undefined)
+    } catch (error) {
+      this.log.warn?.(`[pluribus] LAN probe ${h}:${p} failed: ${error?.message || error}`)
+      res = { ok: false, reason: 'unreachable' }
+    }
+    if (!res || res.ok !== true) {
+      const reason = String(res?.reason || 'unreachable')
+      return { ok: false, reason, error: probeFailureMessage(reason) }
+    }
+    const lanPort = Number.isInteger(Number(res.lanPort)) && Number(res.lanPort) > 0 ? Number(res.lanPort) : 0
+    const lanAddrs = Array.isArray(res.lanAddrs) ? res.lanAddrs.filter(a => typeof a === 'string' && a) : []
+    return {
+      ok: true,
+      deviceId: String(res.deviceId || ''),
+      name: typeof res.name === 'string' ? res.name : String(res.deviceId || ''),
+      lanPort,
+      lanAddrs,
+      endpoints: lanPort > 0 ? lanAddrs.map(a => `${a}:${lanPort}`) : [],
+    }
   }
 
   /** Register the card an acceptor sends back in lan.welcome (dialer side of pairing). */
@@ -1105,6 +1187,16 @@ export class PluribusCore {
 
   /** Bring older state files into shape: groups may be an array, blocked may be missing. */
   normalizeLoadedState() {
+    // Local profile: old states have none (or a partial / non-object value).
+    // Fill a missing userId deterministically from deviceId and persist it.
+    const rawProfile = this.state.profile
+    const nextProfile = cleanProfile(rawProfile, this.state.deviceId)
+    const profileChanged = !rawProfile || typeof rawProfile !== 'object' || Array.isArray(rawProfile)
+      || nextProfile.userName !== rawProfile.userName
+      || nextProfile.userId !== rawProfile.userId
+      || nextProfile.avatar !== rawProfile.avatar
+    this.state.profile = nextProfile
+    if (profileChanged) this.scheduleSave()
     const raw = this.state.groups
     const map = {}
     if (Array.isArray(raw)) {
@@ -1211,6 +1303,9 @@ export class PluribusCore {
       boundRooms: Object.keys(this.state.rooms),
       capabilities: ['chat', 'dispatch', 'session-join', 'room-history'],
       lanEndpoints: this.lanEndpoints(),
+      // Local self-defined profile (not the DeepSeek account): peers merge this
+      // card into state.peers[deviceId] so device/agent labels are shared.
+      profile: this.profile(),
     }
   }
 
@@ -1228,6 +1323,47 @@ export class PluribusCore {
     this.scheduleSave()
     this.broadcastCard()
     return this.card()
+  }
+
+  /**
+   * Local, self-defined profile (NOT the DeepSeek account): { userName, userId, avatar }.
+   * Returns a copy; generates a stable DSHO### userId once if missing.
+   */
+  profile() {
+    const raw = this.state.profile
+    const next = cleanProfile(raw, this.state.deviceId)
+    const changed = !raw || typeof raw !== 'object' || Array.isArray(raw)
+      || next.userName !== raw.userName
+      || next.userId !== raw.userId
+      || next.avatar !== raw.avatar
+    if (changed) {
+      this.state.profile = next
+      // Before start() there is no statePath yet; normalizeLoadedState() persists it.
+      if (this.statePath) this.scheduleSave()
+    }
+    return { ...next }
+  }
+
+  /**
+   * Save the local profile. `userName` is required (trimmed, <=32 chars, no "@");
+   * `avatar` is optional (short string, no control chars; empty clears it).
+   */
+  setProfile({ userName, avatar } = {}) {
+    const raw = String(userName ?? '').trim()
+    if (!raw) throw new Error('profile name must not be empty')
+    if (raw.includes('@')) throw new Error('profile name must not contain "@"')
+    if (raw.length > 32) throw new Error('profile name must be at most 32 characters')
+    const next = this.profile()
+    next.userName = raw
+    // Avatar is optional and best-effort: keep a short plain string, drop
+    // control characters, ignore non-strings (never fail the whole save).
+    if (typeof avatar === 'string') {
+      next.avatar = avatar.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64)
+    }
+    this.state.profile = next
+    this.scheduleSave()
+    this.broadcastCard()
+    return this.profile()
   }
 
   setSettings(patch = {}) {
@@ -3495,6 +3631,7 @@ export class PluribusCore {
     return {
       deviceId: this.deviceId,
       deviceName: this.deviceName,
+      profile: this.profile(),
       relayUrl: this.config.relayUrl || '',
       relayReady: this.relayReady,
       lanPort: this.lanPort,

@@ -19,7 +19,12 @@
     {
       "type": "callout",
       "tone": "info",
-      "text": "配对只有一端出码、一端输码：被邀请方只点「同意」并显示 6 位配对码，邀请方输入这一次码；也可扫二维码 / 粘贴配对 URL，或手动输入地址 + 端口 + 配对码。邀请与配对码有效期 10 分钟。 Pairing always has ONE side showing a code and the OTHER side typing it: the invited device just taps Accept and shows its 6-digit code; the inviter types that code. You can also scan the QR code / paste the pairing URL, or type address + port + code by hand. Invites and codes are valid for 10 minutes."
+      "text": "配对只有一端出码、一端输码：被邀请方只点「同意」并显示 6 位配对码，邀请方输入这一次码；也可扫二维码 / 粘贴配对 URI，或在输入信息卡里填 IP、端口、6 位配对码后点「连接」。配对信息卡里的「配对链接」可复制/粘贴。邀请与配对码有效期 10 分钟。 Pairing always has ONE side showing a code and the OTHER side typing it: the invited device just taps Accept and shows its 6-digit code; the inviter types that code. You can also scan the QR code / paste the pairing URI, or fill IP + port + 6-digit code in the input info card and tap Connect. The pairing info card shows the pairing link. Invites and codes are valid for 10 minutes."
+    },
+    {
+      "type": "text",
+      "text": "设备页：发现附近的设备（点「配对」邀请，底部显示已发现 N 台）；已配对设备显示「已连接」和 IP:端口。我的：本机自设的个人信息（昵称 / 用户 ID），只保存在本机。 Devices: discovered nearby devices (tap 配对 to invite, footer shows N discovered); paired devices show 已连接 with IP:port. Me: the local self-defined profile (name / user ID), stored only on this device.",
+      "tone": "muted"
     },
     {
       "type": "text",

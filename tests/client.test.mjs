@@ -246,6 +246,7 @@ function createMockHost(overrides = {}) {
     pairFailure: null,
     lastPairRejection: null,
     pairCode: '222222',
+    profile: { userName: '', userId: 'DSHO317', avatar: '' },
     pairCodeCalls: [],
     pairRespondCalls: [],
     pairDialCalls: [],
@@ -315,6 +316,19 @@ function createMockHost(overrides = {}) {
       case 'pair.cancel': {
         db.outgoingInvites = (db.outgoingInvites || []).filter(i => i.inviteId !== payload.inviteId)
         return { ok: true }
+      }
+      case 'profile.get':
+        if (db.profileGetError) throw new Error(String(db.profileGetError))
+        return { ...db.profile }
+      case 'profile.set': {
+        if (db.profileSetDeferred && typeof db.profileSetDeferred === 'function') await db.profileSetDeferred()
+        if (db.profileSetError) throw new Error(String(db.profileSetError))
+        const name = String(payload.userName ?? '').trim()
+        if (!name) throw new Error('profile name must not be empty')
+        if (name.includes('@')) throw new Error('profile name must not contain "@"')
+        if (name.length > 32) throw new Error('profile name must be at most 32 characters')
+        db.profile = { ...db.profile, userName: name, ...(typeof payload.avatar === 'string' ? { avatar: payload.avatar } : {}) }
+        return { ...db.profile }
       }
       case 'room.messages':
         return { roomId: payload.roomId, messages: (db.messagesByRoom && db.messagesByRoom[payload.roomId]) || db.messages }
@@ -427,6 +441,16 @@ function createMockHost(overrides = {}) {
         if (payload.code === '111111') { db.pairFailure = null; return true }
         db.pairFailure = { reason: 'code-mismatch', message: '配对码不正确', at: Date.now() }
         return false
+      }
+      case 'pair.probe': {
+        db.probeCalls = db.probeCalls || []
+        db.probeCalls.push(payload)
+        if (db.probeResult) return db.probeResult
+        if (db.probeError) throw new Error(String(db.probeError))
+        return {
+          ok: true, deviceId: 'peer-probe-1', name: 'Windows-22H2',
+          lanPort: 8788, lanAddrs: ['192.168.50.62'], endpoints: ['192.168.50.62:8788'],
+        }
       }
       case 'device.updateCard':
         db.status.deviceName = payload.name
@@ -1705,11 +1729,14 @@ test('PluribusPanel: the only management page — local, pairing, devices, group
     assert.ok(text.includes('刷新'), 'pairing card refresh button')
     assert.ok(text.includes('222222'), 'auto-generated pairing code shown on entry (unpinned)')
     assert.ok(text.includes('对方配对码'), 'manual other-code input')
-    assert.ok(text.includes('粘贴配对链接'), 'paste pairing link input')
+    assert.ok(text.includes('配对 URI'), 'pairing URI input (third entry method)')
+    assert.ok(text.includes('对方 IP'), 'IP input')
+    assert.ok(text.includes('6 位配对码'), '6-digit code label')
     assert.ok(text.includes('已发出的邀请'), 'outgoing invites section')
-    // personal info card (account service missing → unavailable, never throws)
+    // personal info card (local self-defined profile; default mock is unset)
     assert.ok(text.includes('个人信息'), 'personal info section')
-    assert.ok(text.includes('账号不可用'), 'account unavailable label when the remote is absent')
+    assert.ok(text.includes('未设置'), 'local profile unset placeholder (not an account)')
+    assert.equal(text.includes('账号不可用'), false, 'never the DeepSeek account card')
     // devices
     assert.ok(text.includes('Windows') && text.includes('Linux'), 'peers listed')
     assert.ok(text.includes('192.168.50.200:8788'), 'peer endpoint')
@@ -1849,14 +1876,23 @@ test('PluribusPanel: pairing card — auto code on entry, QR (http URI), manual 
     const forced = mock.calls.filter(c => c.method === 'lan.pairCode').pop()
     assert.deepEqual(plain(forced.payload), { force: true })
     assert.ok(textOf(rt.tree).includes('444444'), 'forced refresh shows the rotated code')
-    // manual pair: address + other code → lan.pair {host, port, code}
-    const addr = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方地址（ip:端口）')[0]
-    assert.ok(addr, 'manual address input')
-    addr.props.onChange({ target: { value: '192.168.50.62:8788' } })
-    const codeInputs = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方配对码')
-    assert.ok(codeInputs.length >= 1, 'manual other-code input')
-    codeInputs[0].props.onChange({ target: { value: '111111' } })
+    // manual pair: IP + port + 6-digit code (three separate inputs) → lan.pair {host, port, code}
+    const ipInput = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方 IP')[0]
+    assert.ok(ipInput, 'manual IP input')
+    const portInput = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '端口')[0]
+    assert.ok(portInput, 'manual port input')
+    ipInput.props.onChange({ target: { value: '192.168.50.62' } })
+    portInput.props.onChange({ target: { value: '8788' } })
+    const codeCells = findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-cell'))
+    assert.equal(codeCells.length, 6, 'six independent code cells')
+    codeCells[0].props.onChange({ target: { value: '1' } })
     tree = await rt.settle()
+    // typing advances through the cells: fill 2..6 one by one
+    for (let i = 1; i < 6; i += 1) {
+      const cells = findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-cell'))
+      cells[i].props.onChange({ target: { value: '1' } })
+      tree = await rt.settle()
+    }
     findAll(tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0].props.onClick()
     await rt.settle(30)
     let call = mock.calls.find(c => c.method === 'lan.pair')
@@ -1871,11 +1907,17 @@ test('PluribusPanel: failed manual pair reads pairFailure from the poll and show
   const rt = mountSlot('main', { rpc: mock.rpc })
   try {
     await rt.settle(30)
-    const addr = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方地址（ip:端口）')[0]
-    addr.props.onChange({ target: { value: '192.168.50.62:8788' } })
-    const codeInput = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方配对码')[0]
-    codeInput.props.onChange({ target: { value: '000000' } })
+    const ipInput = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方 IP')[0]
+    ipInput.props.onChange({ target: { value: '192.168.50.62' } })
+    const portInput = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '端口')[0]
+    portInput.props.onChange({ target: { value: '8788' } })
     await rt.settle()
+    // paste six digits into the first cell → all six cells fill automatically
+    const firstCell = findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-cell'))[0]
+    firstCell.props.onChange({ target: { value: '000000' } })
+    await rt.settle()
+    const filled = findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-cell')).map(c => c.props.value)
+    assert.deepEqual(filled, ['0', '0', '0', '0', '0', '0'], 'pasting 6 digits fills all six cells')
     findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0].props.onClick()
     await rt.settle(40)
     assert.equal(mock.calls.some(c => c.method === 'lan.pair'), true)
@@ -1893,8 +1935,8 @@ test('PluribusPanel: paste pairing link — http://…/pair?... parsed then lan.
     assert.ok(paste(), 'paste pairing URL input')
     paste().props.onChange({ target: { value: 'http://192.168.50.62:8788/pair?host=192.168.50.62&port=8788&code=111111&deviceId=peer-9' } })
     let tree = await rt.settle()
-    const connect = findAll(tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-paste-connect'))[0]
-    assert.ok(connect, 'paste connect button')
+    const connect = findAll(tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0]
+    assert.ok(connect, 'shared connect button (input info card)')
     connect.props.onClick()
     await rt.settle(30)
     let call = mock.calls.find(c => c.method === 'lan.pair')
@@ -1903,7 +1945,7 @@ test('PluribusPanel: paste pairing link — http://…/pair?... parsed then lan.
     // legacy pluribus:// link
     paste().props.onChange({ target: { value: 'pluribus://pair?host=192.168.50.70&port=8788&code=111111&deviceId=peer-10' } })
     tree = await rt.settle()
-    findAll(tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-paste-connect'))[0].props.onClick()
+    findAll(tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0].props.onClick()
     await rt.settle(30)
     call = mock.calls.filter(c => c.method === 'lan.pair').pop()
     assert.deepEqual(plain(call.payload), { host: '192.168.50.70', port: 8788, code: '111111' })
@@ -1911,11 +1953,181 @@ test('PluribusPanel: paste pairing link — http://…/pair?... parsed then lan.
     const before = mock.calls.filter(c => c.method === 'lan.pair').length
     paste().props.onChange({ target: { value: 'https://example.com/not-a-pair' } })
     tree = await rt.settle()
-    findAll(tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-paste-connect'))[0].props.onClick()
+    findAll(tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0].props.onClick()
     await rt.settle(20)
     assert.equal(mock.calls.filter(c => c.method === 'lan.pair').length, before, 'invalid link not sent')
     assert.ok(textOf(rt.tree).includes('无效的配对链接'), 'invalid link error')
   } finally { rt.unmount() }
+})
+
+test('C1 input card: six code cells — typing advances, Backspace moves back, arrows move, Enter submits', async () => {
+  const mock = createMockHost()
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    let tree = await rt.settle(30)
+    const cells = () => findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-cell'))
+    assert.equal(cells().length, 6, 'six cells')
+    const ip = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方 IP')[0]
+    ip.props.onChange({ target: { value: '192.168.50.62' } })
+    const port = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '端口')[0]
+    port.props.onChange({ target: { value: '8788' } })
+    // type digits one by one (each onChange simulates typing into that cell)
+    for (let i = 0; i < 6; i += 1) {
+      const c = cells()[i]
+      assert.equal(c.props['data-code-index'], i, 'cell index order')
+      c.props.onChange({ target: { value: String(i + 1) } })
+      tree = await rt.settle()
+    }
+    assert.deepEqual(cells().map(c => c.props.value), ['1', '2', '3', '4', '5', '6'], 'each typed digit lands in its cell')
+    // Backspace on an empty cell goes back and clears the previous digit
+    const c5 = cells()[5]
+    c5.props.onChange({ target: { value: '' } })
+    tree = await rt.settle()
+    assert.deepEqual(cells().map(c => c.props.value), ['1', '2', '3', '4', '5', ''], 'cleared last cell')
+    let prevented = false
+    cells()[5].props.onKeyDown({ key: 'Backspace', preventDefault() { prevented = true } })
+    tree = await rt.settle()
+    assert.equal(prevented, true, 'Backspace on an empty cell is handled')
+    assert.deepEqual(cells().map(c => c.props.value), ['1', '2', '3', '4', '', ''], 'Backspace cleared the previous cell')
+    // Arrow keys move without changing digits
+    cells()[4].props.onKeyDown({ key: 'ArrowLeft', preventDefault() {} })
+    cells()[4].props.onKeyDown({ key: 'ArrowRight', preventDefault() {} })
+    tree = await rt.settle()
+    assert.deepEqual(cells().map(c => c.props.value), ['1', '2', '3', '4', '', ''], 'arrows do not change digits')
+    // Enter submits when the code is complete again
+    cells()[4].props.onChange({ target: { value: '5' } })
+    tree = await rt.settle()
+    cells()[5].props.onChange({ target: { value: '6' } })
+    tree = await rt.settle()
+    assert.deepEqual(cells().map(c => c.props.value), ['1', '2', '3', '4', '5', '6'])
+    cells()[5].props.onKeyDown({ key: 'Enter', preventDefault() {} })
+    await rt.settle(30)
+    const call = mock.calls.find(c => c.method === 'lan.pair')
+    assert.ok(call, 'Enter submits via the shared connect action')
+    assert.deepEqual(plain(call.payload), { host: '192.168.50.62', port: 8788, code: '123456' })
+  } finally { rt.unmount() }
+})
+
+test('C1 input card: pasting 6 digits into one cell fills all six; non-digits stripped; incomplete code is refused client-side', async () => {
+  const mock = createMockHost()
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    const ip = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方 IP')[0]
+    ip.props.onChange({ target: { value: '192.168.50.62' } })
+    const port = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '端口')[0]
+    port.props.onChange({ target: { value: '8788' } })
+    let tree = await rt.settle()
+    // onPaste with a full 6-digit clipboard
+    const first = findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-cell'))[0]
+    let prevented = false
+    first.props.onPaste({ clipboardData: { getData: () => '12-34 56' }, preventDefault() { prevented = true } })
+    tree = await rt.settle()
+    assert.equal(prevented, true, 'paste is handled')
+    assert.deepEqual(findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-cell')).map(c => c.props.value), ['1', '2', '3', '4', '5', '6'], '6 digits pasted fill all cells; separators stripped')
+    // Paste 4 digits: fills 4 cells, and 连接 must refuse (needs 6)
+    findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-cell'))[0].props.onPaste({ clipboardData: { getData: () => '9876' }, preventDefault() {} })
+    tree = await rt.settle()
+    assert.deepEqual(findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-cell')).map(c => c.props.value), ['9', '8', '7', '6', '', ''], 'partial paste fills only 4 cells')
+    const before = mock.calls.filter(c => c.method === 'lan.pair').length
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0].props.onClick()
+    await rt.settle(20)
+    assert.equal(mock.calls.filter(c => c.method === 'lan.pair').length, before, 'incomplete code is not sent')
+    assert.ok(textOf(rt.tree).includes('请填写 6 位配对码'), 'incomplete-code error shown')
+  } finally { rt.unmount() }
+})
+
+test('C1 input card: IP:port pasted into the IP field is split automatically (legacy compat); missing IP/port give specific errors', async () => {
+  const mock = createMockHost()
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    const ip = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方 IP')[0]
+    ip.props.onChange({ target: { value: '192.168.50.62:8788' } })
+    await rt.settle()
+    findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-cell'))[0].props.onChange({ target: { value: '111111' } })
+    await rt.settle()
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0].props.onClick()
+    await rt.settle(30)
+    const call = mock.calls.find(c => c.method === 'lan.pair')
+    assert.ok(call, 'legacy ip:port in the IP field works')
+    assert.deepEqual(plain(call.payload), { host: '192.168.50.62', port: 8788, code: '111111' })
+
+    // missing IP → specific message, no RPC
+    const before = mock.calls.filter(c => c.method === 'lan.pair').length
+    ip.props.onChange({ target: { value: '' } })
+    await rt.settle()
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0].props.onClick()
+    await rt.settle(20)
+    assert.equal(mock.calls.filter(c => c.method === 'lan.pair').length, before)
+    assert.ok(textOf(rt.tree).includes('请填写对方 IP'), 'missing IP error')
+    // bad port → specific message
+    ip.props.onChange({ target: { value: '192.168.50.62' } })
+    const port = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '端口')[0]
+    port.props.onChange({ target: { value: '99999' } })
+    await rt.settle()
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0].props.onClick()
+    await rt.settle(20)
+    assert.equal(mock.calls.filter(c => c.method === 'lan.pair').length, before)
+    assert.ok(textOf(rt.tree).includes('有效端口'), 'bad-port error')
+  } finally { rt.unmount() }
+})
+
+test('C1 input card: URI paste goes through parsePairUri; URI wins when both are filled; no-code URI is refused with a message', async () => {
+  const mock = createMockHost()
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    const uri = () => findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-paste-input'))[0]
+    assert.ok(uri(), 'pairing URI input exists')
+    uri().props.onChange({ target: { value: 'http://192.168.50.62:8788/pair?host=192.168.50.62&port=8788&code=111111&deviceId=peer-9' } })
+    await rt.settle()
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0].props.onClick()
+    await rt.settle(30)
+    let call = mock.calls.find(c => c.method === 'lan.pair')
+    assert.ok(call, 'URI paste pairs')
+    assert.deepEqual(plain(call.payload), { host: '192.168.50.62', port: 8788, code: '111111' })
+    // URI without a code → refused client-side
+    const before = mock.calls.filter(c => c.method === 'lan.pair').length
+    uri().props.onChange({ target: { value: 'http://192.168.50.62:8788/pair?host=192.168.50.62&port=8788' } })
+    await rt.settle()
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0].props.onClick()
+    await rt.settle(20)
+    assert.equal(mock.calls.filter(c => c.method === 'lan.pair').length, before, 'no-code URI not sent')
+    assert.ok(textOf(rt.tree).includes('链接里没有配对码'), 'no-code URI error')
+    // invalid URI → invalid message
+    uri().props.onChange({ target: { value: 'https://example.com/nope' } })
+    await rt.settle()
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-manual-connect'))[0].props.onClick()
+    await rt.settle(20)
+    assert.ok(textOf(rt.tree).includes('无效的配对链接'), 'invalid URI error')
+  } finally { rt.unmount() }
+})
+
+test('C1 pairing card: 配对URL row shows the http URI with the code and disappears when no code is open', async () => {
+  const mock = createMockHost()
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    const row = findAll(rt.tree, n => n.type === 'code' && String(n.props.className).includes('pluribus-pair-uri-row'))[0]
+    assert.ok(row, '配对URL row present while the code is open')
+    assert.ok(textOf(row).startsWith('http://192.168.50.174:8788/pair?'), 'row carries the http pairing URI')
+    assert.ok(textOf(rt.tree).includes('配对链接'), 'label uses pair.card.uri')
+    assert.ok(findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-pair-uri-copy')).length === 1, 'copy button for the URI')
+    // The pairing card has all five rows: device name, ID, IP, code, URL.
+    const card = findAll(rt.tree, n => n.type === 'div' && String(n.props.className).includes('pluribus-admin-item'))[0]
+    const cardText = textOf(card)
+    assert.ok(cardText.includes('MacBook') && cardText.includes('dev-self') && cardText.includes('192.168.50.174:8788') && cardText.includes('222222') && cardText.includes('http://'), 'name + ID + IP + code + URL')
+  } finally { rt.unmount() }
+  // no code open (expired) → no stale URI row
+  const mock2 = createMockHost({ pairCodeState: 'expired' })
+  const rt2 = mountSlot('main', { rpc: mock2.rpc })
+  try {
+    await rt2.settle(30)
+    assert.equal(findAll(rt2.tree, n => n.type === 'code' && String(n.props.className).includes('pluribus-pair-uri-row')).length, 0, 'no stale URI when expired')
+    assert.equal(findAll(rt2.tree, n => n.type === 'svg' && n.props.className === 'pluribus-pair-qrcode').length, 0, 'no stale QR when expired')
+    assert.equal(textOf(rt2.tree).includes('192.168.50.174:8788/pair?'), false, 'no stale URI text')
+  } finally { rt2.unmount() }
 })
 
 test('PluribusPanel: invite discovered — pair.invite {deviceId}; legacy shows old-version hint; undelivered shows 邀请未送达', async () => {
@@ -1965,7 +2177,13 @@ test('PluribusPanel: incoming invite row — pending shows 同意/拒绝 only (n
   try {
     let tree = await rt.settle(30)
     assert.ok(textOf(tree).includes('Old Linux'), 'pending invite listed')
-    assert.equal(findAll(tree, n => n.type === 'input' && String(n.props['aria-label'] || '').includes('对方配对码')).length, 1, 'only the manual card has a code input; the incoming row has none')
+    // The invitee row itself has NO code input (the only code inputs are the 6 cells of the
+    // manual input info card, not the incoming invite row).
+    assert.equal(findAll(tree, n => n.type === 'input' && String(n.props['aria-label'] || '').includes('对方配对码')).length, 0, 'no single other-code input anymore')
+    assert.equal(findAll(tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-pair-code-cell')).length, 6, 'only the manual card has the 6 code cells')
+    const incomingRow = findAll(tree, n => n.type === 'div' && String(n.props.className).includes('pluribus-incoming-item'))[0]
+    assert.ok(incomingRow, 'incoming invite row present')
+    assert.equal(findAll(incomingRow, n => n.type === 'input').length, 0, 'incoming row has no input at all')
     const acceptBtns = buttonsByText(tree, '同意')
     assert.ok(acceptBtns.length >= 1, 'agree button for the pending invite')
     acceptBtns[0].props.onClick()
@@ -2099,7 +2317,11 @@ test('PluribusPanel: room CRUD — rooms.create / room.rename / room.invite / ro
     assert.ok(roomTitleInputs.length >= 1, 'per-room title input prefilled')
     roomTitleInputs[0].props.onChange({ target: { value: '新房间名' } })
     await rt.settle()
-    const saves = buttonsByText(rt.tree, '保存')
+    // The personal card also has a 保存 button now; the room's own save button is the
+    // one inside the room row (class pluribus-room-save / or the one after the title input).
+    const roomSaveButtons = findAll(rt.tree, n => n.type === 'button' && textOf(n).trim() === '保存'
+      && String(n.props.className).includes('pluribus-room-save'))
+    const saves = roomSaveButtons.length ? roomSaveButtons : buttonsByText(rt.tree, '保存')
     assert.ok(saves.length >= 1, 'room save buttons')
     saves[0].props.onClick()
     await rt.settle(30)
@@ -3086,36 +3308,201 @@ test('@ trigger source: noteMentionCache is fed by call(events.poll) (poll snaps
   } finally { rt.unmount() }
 })
 
-// ================================================================ personal info card (account remote)
+// ================================================================ C2 devices page + two-step (probe → code)
 
-test('personal info: logged-in shows name + id + avatar img; avatar onError falls back to initial circle', async () => {
+test('C2 devices page: discovered rows carry IP + port + 「配对」 (pair.invite); paired rows show 已连接; footer 已发现 N 台', async () => {
   const mock = createMockHost()
-  const account = {
-    async getState() { return { ok: true, value: { status: 'credential-stored', links: {}, attempt: null } } },
-    async getProfile(meta) {
-      assert.equal(meta.version, 'unknown')
-      assert.equal(typeof meta.locale, 'string')
-      assert.equal(typeof meta.timezoneOffsetSeconds, 'number')
-      return { ok: true, value: { status: 'ready', value: { id: 'acct-42', name: '张三', contact: 'z@example.com', avatarUrl: 'https://cdn.example/avatar.png' } } }
-    },
-  }
-  const rt = mountSlot('main', { rpc: mock.rpc, service: { remote: { account } } })
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    const tree = await rt.settle(30)
+    const text = textOf(tree)
+    assert.ok(text.includes('发现设备'), 'discovered subhead')
+    assert.ok(text.includes('已配对设备'), 'paired subhead')
+    // discovered row: Linux Box with IP 192.168.50.62 and port 8788, and a 配对 button
+    const discRow = findAll(tree, n => n.type === 'div' && String(n.props.className).includes('pluribus-discovered-row') && textOf(n).includes('Linux Box'))[0]
+    assert.ok(discRow, 'discovered device row in the devices section')
+    const discText = textOf(discRow)
+    assert.ok(discText.includes('192.168.50.62'), 'discovered row shows IP')
+    assert.ok(discText.includes('8788'), 'discovered row shows port')
+    const pairBtn = findAll(discRow, n => n.type === 'button' && textOf(n).trim() === '邀请配对')[0]
+    assert.ok(pairBtn, '配对 button on the discovered row')
+    pairBtn.props.onClick()
+    await rt.settle(30)
+    const inv = mock.calls.find(c => c.method === 'pair.invite')
+    assert.ok(inv, 'pair.invite called from the devices page')
+    assert.deepEqual(plain(inv.payload), { deviceId: 'peer-9' })
+    // footer count
+    assert.ok(textOf(rt.tree).includes('已发现 1 台'), 'footer 已发现 N 台')
+    // paired row: Windows is online/lan → 已连接; Linux (relay, online) also connected
+    const winRow = findAll(rt.tree, n => n.type === 'div' && String(n.props.className) === 'pluribus-global-device' && textOf(n).includes('Windows'))[0]
+    assert.ok(winRow, 'paired Windows row')
+    assert.ok(textOf(winRow).includes('已连接'), 'paired connected row shows 已连接')
+    // unpair / block two-step controls are still there
+    assert.ok(findAll(winRow, n => n.type === 'button' && textOf(n).trim() === '解除配对').length === 1, 'unpair kept')
+    assert.ok(findAll(winRow, n => n.type === 'button' && textOf(n).trim() === '拉黑').length === 1, 'block kept')
+  } finally { rt.unmount() }
+})
+
+test('C2 devices page: empty discovered shows the empty state and 已发现 0 台; offline paired device is not shown as 已连接', async () => {
+  const mock = createMockHost({
+    discovered: [],
+    peers: [{ deviceId: 'peer-off', name: 'Offline Mac', transport: 'offline', online: false, lastSeen: 1 }],
+  })
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    const tree = await rt.settle(30)
+    const text = textOf(tree)
+    assert.ok(text.includes('还没有发现局域网内的同乐者设备'), 'discovered empty state')
+    assert.ok(text.includes('已发现 0 台'), 'footer shows 0 discovered')
+    const offRow = findAll(tree, n => n.type === 'div' && String(n.props.className) === 'pluribus-global-device' && textOf(n).includes('Offline Mac'))[0]
+    assert.ok(offRow, 'offline paired row listed')
+    assert.equal(textOf(offRow).includes('已连接'), false, 'offline device is not 已连接')
+    assert.ok(textOf(offRow).includes('离线'), 'offline label shown')
+  } finally { rt.unmount() }
+})
+
+test('C2 two-step: IP+port → 搜索 (pair.probe, no code) → 已发现设备 <name> + 点击配对 → code box only after click → lan.pair with the typed code', async () => {
+  const mock = createMockHost()
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    const ip = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方 IP')[0]
+    ip.props.onChange({ target: { value: '192.168.50.62' } })
+    const port = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '端口')[0]
+    port.props.onChange({ target: { value: '8788' } })
+    await rt.settle()
+    // step 1: search — no code needed, no lan.pair yet
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-probe-search'))[0].props.onClick()
+    await rt.settle(40)
+    const probe = mock.calls.find(c => c.method === 'pair.probe')
+    assert.ok(probe, 'pair.probe called')
+    assert.deepEqual(plain(probe.payload), { host: '192.168.50.62', port: 8788 })
+    assert.equal(mock.calls.some(c => c.method === 'lan.pair'), false, 'no lan.pair during search')
+    let text = textOf(rt.tree)
+    assert.ok(text.includes('已发现设备'), 'found-device label')
+    assert.ok(text.includes('Windows-22H2'), 'probed device name shown')
+    assert.ok(text.includes('点击配对'), '点击配对 button shown')
+    assert.equal(findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-probe-code-input')).length, 0, 'no code box before clicking 点击配对')
+    // step 2: click to pair → code box appears (still no dial)
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-probe-pair'))[0].props.onClick()
+    await rt.settle()
+    const codeInput = findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-probe-code-input'))[0]
+    assert.ok(codeInput, 'code box appears after 点击配对')
+    assert.equal(mock.calls.some(c => c.method === 'lan.pair'), false, 'still no dial before a code is entered')
+    // wrong code → specific reason, stays open
+    codeInput.props.onChange({ target: { value: '000000' } })
+    await rt.settle()
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-probe-dial'))[0].props.onClick()
+    await rt.settle(40)
+    let dial = mock.calls.find(c => c.method === 'lan.pair')
+    assert.ok(dial, 'lan.pair called with the code')
+    assert.deepEqual(plain(dial.payload), { host: '192.168.50.62', port: 8788, code: '000000' })
+    const alerts = findAll(rt.tree, n => n.type === 'div' && n.props.role === 'alert')
+    assert.ok(alerts.some(a => textOf(a).includes('配对码不正确')), `specific failure reason shown: ${textOf(rt.tree).slice(-300)}`)
+    // right code → success, probe state cleared
+    findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-probe-code-input'))[0].props.onChange({ target: { value: '111111' } })
+    await rt.settle()
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-probe-dial'))[0].props.onClick()
+    await rt.settle(40)
+    dial = mock.calls.filter(c => c.method === 'lan.pair').pop()
+    assert.deepEqual(plain(dial.payload), { host: '192.168.50.62', port: 8788, code: '111111' })
+    assert.ok(textOf(rt.tree).includes('配对成功'), 'success notice')
+    assert.equal(textOf(rt.tree).includes('点击配对'), false, 'probe result cleared after success')
+  } finally { rt.unmount() }
+})
+
+test('C2 two-step: probe failure shows a specific reason and no code box; 点击配对 cancel works; short code is refused client-side', async () => {
+  const mock = createMockHost()
+  mock.db.probeResult = { ok: false, reason: 'timeout', error: '连接超时' }
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    const ip = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方 IP')[0]
+    ip.props.onChange({ target: { value: '192.168.50.62' } })
+    const port = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '端口')[0]
+    port.props.onChange({ target: { value: '8788' } })
+    await rt.settle()
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-probe-search'))[0].props.onClick()
+    await rt.settle(40)
+    assert.equal(mock.calls.some(c => c.method === 'lan.pair'), false, 'no dial on probe failure')
+    const err = findAll(rt.tree, n => n.type === 'div' && String(n.props.className).includes('pluribus-probe-error'))[0]
+    assert.ok(err, 'probe error shown')
+    assert.ok(textOf(err).includes('连接超时'), 'specific probe failure reason')
+    assert.equal(findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-probe-pair')).length, 0, 'no 点击配对 after failure')
+
+    // success then cancel the code box
+    mock.db.probeResult = null
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-probe-search'))[0].props.onClick()
+    await rt.settle(40)
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-probe-pair'))[0].props.onClick()
+    await rt.settle()
+    // short code: refused client-side
+    const before = mock.calls.filter(c => c.method === 'lan.pair').length
+    findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-probe-code-input'))[0].props.onChange({ target: { value: '123' } })
+    await rt.settle()
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-probe-dial'))[0].props.onClick()
+    await rt.settle(20)
+    assert.equal(mock.calls.filter(c => c.method === 'lan.pair').length, before, 'short code not sent')
+    assert.ok(textOf(rt.tree).includes('请填写 6 位配对码'), 'short-code message')
+    // cancel hides the code box, keeps the found-device row
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-probe-cancel'))[0].props.onClick()
+    await rt.settle()
+    assert.equal(findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-probe-code-input')).length, 0, 'code box hidden after cancel')
+    assert.ok(textOf(rt.tree).includes('Windows-22H2'), 'found device still shown')
+  } finally { rt.unmount() }
+})
+
+test('C2 two-step: probe with missing IP / bad port is refused before any RPC', async () => {
+  const mock = createMockHost()
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-probe-search'))[0].props.onClick()
+    await rt.settle(20)
+    assert.equal(mock.calls.some(c => c.method === 'pair.probe'), false, 'no probe without an IP')
+    assert.ok(textOf(rt.tree).includes('请填写对方 IP'), 'missing-IP message')
+    const ip = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '对方 IP')[0]
+    ip.props.onChange({ target: { value: '192.168.50.62' } })
+    const port = findAll(rt.tree, n => n.type === 'input' && n.props['aria-label'] === '端口')[0]
+    port.props.onChange({ target: { value: '0' } })
+    await rt.settle()
+    findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-probe-search'))[0].props.onClick()
+    await rt.settle(20)
+    assert.equal(mock.calls.some(c => c.method === 'pair.probe'), false, 'no probe with a bad port')
+    assert.ok(textOf(rt.tree).includes('有效端口'), 'bad-port message')
+  } finally { rt.unmount() }
+})
+
+// ================================================================ personal info card (local self-defined profile)
+
+test('personal info: shows local profile userName + userId + initial avatar with stable colour from userId; 扫描添加 works', async () => {
+  const mock = createMockHost({ profile: { userName: '小手机', userId: 'DSHO317', avatar: '' } })
+  const rt = mountSlot('main', { rpc: mock.rpc })
   try {
     const tree = await rt.settle(30)
     const text = textOf(tree)
     assert.ok(text.includes('个人信息'), 'personal section')
-    assert.ok(text.includes('张三'), 'profile name shown')
-    assert.ok(text.includes('acct-42'), 'user id shown')
-    const img = findAll(tree, n => n.type === 'img')[0]
-    assert.ok(img, 'avatar img rendered')
-    assert.equal(img.props.src, 'https://cdn.example/avatar.png')
-    assert.equal(typeof img.props.onError, 'function')
-    img.props.onError()
-    await rt.settle(20)
-    assert.equal(findAll(rt.tree, n => n.type === 'img').length, 0, 'img removed after onError')
-    const fallback = findAll(rt.tree, n => n.type === 'span' && String(n.props.className).includes('pluribus-source-avatar'))[0]
-    assert.ok(fallback, 'initial circle fallback shown')
-    assert.equal(textOf(fallback).trim(), '张')
+    assert.ok(text.includes('小手机'), 'userName shown from profile.get')
+    assert.ok(text.includes('DSHO317'), 'userId shown from profile.get')
+    assert.equal(text.includes('账号不可用'), false, 'never the DeepSeek account card')
+    // avatar = initial circle with a colour derived from userId (no <img> upload)
+    assert.equal(findAll(tree, n => n.type === 'img').length, 0, 'no image avatar')
+    const avatar = findAll(tree, n => n.type === 'span' && String(n.props.className).includes('pluribus-personal-avatar'))[0]
+    assert.ok(avatar, 'initial avatar rendered')
+    assert.equal(textOf(avatar).trim(), '小')
+    const { profileAvatarColor, profileInitial } = rt.exports.__test
+    assert.equal(avatar.props.style.background, profileAvatarColor('DSHO317'))
+    assert.equal(avatar.props.style.background, profileAvatarColor('DSHO317'), 'stable for the same userId')
+    // deterministic across calls; always one of the small palette colours (hash may collide,
+    // so do not require two arbitrary ids to differ).
+    assert.equal(profileAvatarColor('DSHO317'), profileAvatarColor('DSHO317'))
+    const palette = new Set(['DSHO0', 'DSHO1', 'DSHO2', 'DSHO3', 'DSHO4', 'DSHO5', 'DSHO6', 'DSHO7', 'DSHO8', 'DSHO9', 'DSHO10', 'DSHO11'].map(id => profileAvatarColor(id)))
+    assert.ok(palette.size >= 2, 'palette is actually used')
+    assert.ok(palette.has(profileAvatarColor('DSHO317')))
+    assert.equal(profileInitial(''), '?')
+    assert.equal(profileInitial('abc'), 'A')
+    // profile.get called once; no remote.account RPC/service involved
+    assert.equal(mock.calls.filter(c => c.method === 'profile.get').length, 1)
     // 扫描添加 button is present and clickable without throwing
     const scan = buttonsByText(rt.tree, '扫描添加')[0]
     assert.ok(scan, 'scan-to-add button present')
@@ -3123,50 +3510,109 @@ test('personal info: logged-in shows name + id + avatar img; avatar onError fall
   } finally { rt.unmount() }
 })
 
-test('personal info: signed-out / profile failed / account service missing / getState throws all render their state without blocking other sections', async () => {
+test('personal info: unset shows placeholder; typing a name enables 保存 and calls profile.set; success updates the card', async () => {
+  const mock = createMockHost() // default profile: userName '' userId DSHO317
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    let tree = await rt.settle(30)
+    assert.ok(textOf(tree).includes('未设置'), 'unset placeholder shown')
+    const input = () => findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-profile-name-input'))[0]
+    const saveBtn = () => findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-profile-save'))[0]
+    assert.ok(input(), 'name input present')
+    assert.equal(saveBtn().props.disabled, true, 'save disabled while empty')
+    input().props.onChange({ target: { value: '我的Mac' } })
+    tree = await rt.settle()
+    assert.equal(saveBtn().props.disabled, false, 'save enabled once a name is typed')
+    saveBtn().props.onClick()
+    await rt.settle(40)
+    const call = mock.calls.find(c => c.method === 'profile.set')
+    assert.ok(call, 'profile.set called')
+    assert.deepEqual(plain(call.payload), { userName: '我的Mac' })
+    assert.equal(mock.db.profile.userName, '我的Mac')
+    assert.ok(textOf(rt.tree).includes('我的Mac'), 'new name shown after save')
+    assert.ok(textOf(rt.tree).includes('已保存个人资料'), 'saved notice')
+    assert.equal(input().props.value, '我的Mac', 'draft equals the saved name')
+  } finally { rt.unmount() }
+})
+
+test('personal info: 保存中 shows busy state; save failure shows error and keeps the draft across polls', async () => {
   const mock = createMockHost()
-  const cases = [
-    ['signed-out', { async getState() { return { ok: true, value: { status: 'signed-out', links: {}, attempt: null } } } }, '未登录'],
-    ['failed', { async getState() { return { ok: true, value: { status: 'credential-stored' } } }, async getProfile() { return { ok: true, value: { status: 'failed' } } } }, '读取账号资料失败'],
-    ['getState-throws', { async getState() { throw new Error('boom') } }, '账号不可用'],
-    ['remote-error', { async getState() { return { ok: false, error: { code: 'x' } } } }, '账号不可用'],
-  ]
-  for (const [label, account, expected] of cases) {
-    const rt = mountSlot('main', { rpc: mock.rpc, service: { remote: { account } } })
-    try {
-      const tree = await rt.settle(30)
-      const text = textOf(tree)
-      assert.ok(text.includes('个人信息'), `${label}: personal section present`)
-      assert.ok(text.includes(expected), `${label}: shows ${expected}`)
-      assert.ok(text.includes('发布计划'), `${label}: other sections still render`)
-    } finally { rt.unmount() }
-  }
-  // account service missing entirely
+  let release = null
+  mock.db.profileSetDeferred = () => new Promise((resolve) => { release = resolve })
+  const rt = mountSlot('main', { rpc: mock.rpc })
+  try {
+    await rt.settle(30)
+    const input = () => findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-profile-name-input'))[0]
+    const saveBtn = () => findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-profile-save'))[0]
+    input().props.onChange({ target: { value: '正在保存' } })
+    await rt.settle()
+    saveBtn().props.onClick()
+    await rt.settle(10)
+    // saving: button disabled, shows the busy glyph
+    assert.equal(saveBtn().props.disabled, true, 'save disabled while saving')
+    assert.equal(textOf(saveBtn()).trim(), '…', 'busy label while saving')
+    release()
+    await rt.settle(40)
+    assert.equal(textOf(saveBtn()).trim(), '保存', 'back to normal label after save')
+    assert.equal(mock.db.profile.userName, '正在保存')
+
+    // now fail the save (a server-side failure, e.g. network/Host error): error shown,
+    // draft kept, poll does not reset it. (Names with @ are rejected client-side before
+    // any RPC — covered by the validation test.)
+    mock.db.profileSetDeferred = null
+    mock.db.profileSetError = 'profile service unavailable'
+    input().props.onChange({ target: { value: '重试名字' } })
+    await rt.settle()
+    saveBtn().props.onClick()
+    await rt.settle(40)
+    const alerts = findAll(rt.tree, n => n.type === 'div' && n.props.role === 'alert')
+    assert.ok(alerts.some(a => textOf(a).includes('保存失败')), `save failure shown: ${textOf(rt.tree).slice(-400)}`)
+    assert.equal(input().props.value, '重试名字', 'draft kept after a failed save')
+    assert.equal(mock.db.profile.userName, '正在保存', 'saved name on the Host unchanged by the failed save')
+    // poll refresh must not reset the draft
+    findByTypeAndText(rt.tree, 'button', '刷新').props.onClick()
+    await rt.settle(30)
+    assert.equal(input().props.value, '重试名字', 'draft survives a poll')
+    assert.ok(textOf(rt.tree).includes('正在保存'), 'card still shows the previously saved name')
+  } finally { rt.unmount() }
+})
+
+test('personal info: profile.get failure shows load-failed text and the rest of the page still renders', async () => {
+  const mock = createMockHost()
+  mock.db.profileGetError = 'boom'
   const rt = mountSlot('main', { rpc: mock.rpc })
   try {
     const tree = await rt.settle(30)
-    assert.ok(textOf(tree).includes('账号不可用'), 'missing account service → 账号不可用')
-    assert.ok(textOf(tree).includes('发布计划'), 'other sections unaffected')
+    const text = textOf(tree)
+    assert.ok(text.includes('个人信息'), 'personal section present')
+    assert.ok(text.includes('读取个人资料失败'), 'load failure shown')
+    assert.ok(text.includes('发布计划'), 'other sections still render')
+    assert.ok(text.includes('账号不可用') === false, 'no account wording')
   } finally { rt.unmount() }
-  // loadPersonalProfile pure: null account
-  const { loadPersonalProfile } = loadBundle().exports.__test
-  assert.deepEqual(plain(await loadPersonalProfile(null, 'zh', '1')), { state: 'unavailable' })
 })
 
-test('personal info: raw (unwrapped) account results are tolerated and the name falls back to contact', async () => {
+test('personal info: client-side validation rejects empty / @ / too long before calling profile.set', async () => {
   const mock = createMockHost()
-  const account = {
-    async getState() { return { status: 'credential-stored', links: {}, attempt: null } },
-    async getProfile() { return { status: 'ready', value: { id: null, name: null, contact: 'only-contact@example.com' } } },
-  }
-  const rt = mountSlot('main', { rpc: mock.rpc, service: { remote: { account } } })
+  const rt = mountSlot('main', { rpc: mock.rpc })
   try {
-    const tree = await rt.settle(30)
-    const text = textOf(tree)
-    assert.ok(text.includes('only-contact@example.com'), 'name falls back to contact')
-    assert.ok(findAll(tree, n => n.type === 'span' && String(n.props.className).includes('pluribus-personal-avatar')).length === 1, 'initial placeholder circle (no avatarUrl)')
+    await rt.settle(30)
+    const input = () => findAll(rt.tree, n => n.type === 'input' && String(n.props.className).includes('pluribus-profile-name-input'))[0]
+    const saveBtn = () => findAll(rt.tree, n => n.type === 'button' && String(n.props.className).includes('pluribus-profile-save'))[0]
+    input().props.onChange({ target: { value: 'a@b' } })
+    await rt.settle()
+    saveBtn().props.onClick()
+    await rt.settle(20)
+    assert.equal(mock.calls.some(c => c.method === 'profile.set'), false, '@ rejected client-side')
+    assert.ok(textOf(rt.tree).includes('昵称不能包含 @'), 'validation message shown')
+    const { profileNameError } = rt.exports.__test
+    assert.equal(profileNameError(''), 'pair.personal.err.empty')
+    assert.equal(profileNameError('   '), 'pair.personal.err.empty')
+    assert.equal(profileNameError('a@b'), 'pair.personal.err.at')
+    assert.equal(profileNameError('x'.repeat(33)), 'pair.personal.err.long')
+    assert.equal(profileNameError('ok'), '')
   } finally { rt.unmount() }
 })
+
 
 test('pairCardState / incomingInviteOf / outgoingInviteOf: pure two-mode view model helpers', () => {
   const { pairCardState, incomingInviteOf, outgoingInviteOf } = loadBundle().exports.__test
@@ -3203,12 +3649,4 @@ test('pairCardState / incomingInviteOf / outgoingInviteOf: pure two-mode view mo
   assert.equal(outgoingInviteOf(state, ['o1']), null)
   assert.equal(incomingInviteOf(null, null), null)
   assert.equal(outgoingInviteOf({}, null), null)
-
-  // accountClientMetadata: version fallback + negative-west timezone offset in seconds
-  const { accountClientMetadata } = loadBundle().exports.__test
-  const meta = accountClientMetadata('zh', undefined)
-  assert.equal(meta.version, 'unknown')
-  assert.equal(meta.locale, 'zh')
-  assert.equal(meta.timezoneOffsetSeconds, -new Date().getTimezoneOffset() * 60)
-  assert.equal(accountClientMetadata('en', '0.3.0').version, '0.3.0')
 })

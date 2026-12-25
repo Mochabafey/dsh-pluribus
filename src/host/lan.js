@@ -9,6 +9,10 @@
  *                      "ts":123,"sig":"...","pairCode":"123456"?}
  *   server -> client: {"type":"lan.welcome","protocol":1,"deviceId":"...","name":"...","card":{...}}
  *   server -> client (refused hello): {"type":"lan.reject","reason":"code-mismatch"}
+ *   client -> server (no-code probe): {"type":"lan.hello","protocol":1,"probe":true,"deviceId":"...","name":"..."}
+ *   server -> client (probe reply): {"type":"lan.probe","protocol":1,"deviceId":"...","name":"...","lanPort":8788,"lanAddrs":["192.168.1.5"]}
+ *     — unauthenticated, reveals only what a LAN beacon already reveals; the
+ *       connection is closed right after the reply and is never adopted.
  *   both ways afterwards: {"type":"lan.frame","frame":{...device-frame...}}
  *   both ways heartbeat: {"type":"lan.ping","time":123} / {"type":"lan.pong","time":123}
  *
@@ -39,6 +43,50 @@ export const PAIR_CONNECT_TIMEOUT_MS = 8_000
 function positiveNumber(value, fallback) {
   const n = Number(value)
   return Number.isFinite(n) && n > 0 ? n : fallback
+}
+
+/**
+ * Validate a `lan.probe` reply. Returns `{ ok:true, deviceId, name, lanPort, lanAddrs }`
+ * or `{ ok:false, reason }` where reason is 'self' (the reply came from our own
+ * deviceId) or 'bad-probe' (anything else that is not a valid probe reply).
+ */
+function parseProbeReply(msg, ownDeviceId) {
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.type !== 'lan.probe') {
+    return { ok: false, reason: 'bad-probe' }
+  }
+  const deviceId = typeof msg.deviceId === 'string' ? msg.deviceId.trim() : ''
+  if (!deviceId) return { ok: false, reason: 'bad-probe' }
+  if (deviceId === ownDeviceId) return { ok: false, reason: 'self' }
+  if (typeof msg.name !== 'string') return { ok: false, reason: 'bad-probe' }
+  const portNum = Number(msg.lanPort)
+  const lanPort = Number.isInteger(portNum) && portNum >= 0 && portNum <= 65535 ? portNum : 0
+  const lanAddrs = Array.isArray(msg.lanAddrs)
+    ? msg.lanAddrs.filter(a => typeof a === 'string' && a.trim()).map(a => a.trim()).slice(0, 16)
+    : []
+  return { ok: true, deviceId, name: msg.name, lanPort, lanAddrs }
+}
+
+/**
+ * Best-effort "connection refused" detection for a WebSocket 'error' event.
+ * Node/undici often reports a bare TypeError with no code/message, so callers
+ * fall back to 'unreachable' when nothing here matches.
+ */
+function isConnectionRefusedError(error) {
+  const seen = new Set()
+  const stack = [error]
+  while (stack.length) {
+    const err = stack.pop()
+    if (!err || typeof err !== 'object' || seen.has(err)) continue
+    seen.add(err)
+    if (err.code === 'ECONNREFUSED' || err.errno === 'ECONNREFUSED') return true
+    for (const field of ['message', 'code', 'syscall']) {
+      const value = err[field]
+      if (typeof value === 'string' && /ECONNREFUSED|connection refused/i.test(value)) return true
+    }
+    if (err.cause) stack.push(err.cause)
+    if (Array.isArray(err.errors)) for (const e of err.errors) stack.push(e)
+  }
+  return false
 }
 
 /** Escape text for HTML text nodes / attribute values. */
@@ -159,6 +207,10 @@ export class LanTransport {
     this.lastFailure = null    // { key, reason } of the most recent failed dial (diagnostics)
     this.pending = new Set()   // connections accepted but not authenticated yet
     this.dialSockets = new Set() // WebSockets with a dial in flight (closed on stop)
+    // key "host:port" -> Promise<probe result>. Kept apart from `dialing` so a probe
+    // can never share/conflict with a pairing dial or a background reconnect.
+    this.probing = new Map()
+    this.probeCancels = new Set()
     this.started = false
     this.stopping = false
     this.heartbeatIntervalMs = positiveNumber(heartbeatIntervalMs, DEFAULT_HEARTBEAT_INTERVAL_MS)
@@ -187,6 +239,7 @@ export class LanTransport {
       try {
         const bound = await this.listen(wanted)
         this.port = bound
+        this.lanPort = bound
         this.started = true
         this.lastError = null
         this._startHeartbeat()
@@ -252,6 +305,9 @@ export class LanTransport {
     }
     this.conns.clear()
     this.pending.clear()
+    for (const cancel of [...this.probeCancels]) { try { cancel() } catch { /* ignore */ } }
+    this.probeCancels.clear()
+    this.probing.clear()
     for (const ws of this.dialSockets) { try { ws.close() } catch { /* ignore */ } }
     this.dialSockets.clear()
     this.dialing.clear()
@@ -260,6 +316,7 @@ export class LanTransport {
     try { this.server?.close() } catch { /* ignore */ }
     this.server = null
     this.port = null
+    this.lanPort = null
   }
 
   isConnected(deviceId) {
@@ -361,6 +418,14 @@ export class LanTransport {
         if (msg.protocol !== PROTOCOL) { this._rejectConn(conn, 'bad-protocol'); return }
         const id = String(msg.deviceId || '')
         if (!id || id === this.core.deviceId) { this._rejectConn(conn, 'bad-device'); return }
+        // No-code probe: answer with our public LAN identity only, then close.
+        // This must happen BEFORE acceptLanHello so it never touches pairing
+        // codes/counters, peers, rooms or `conns` — the connection is never
+        // authenticated, never adopted, and never notified to the core.
+        if (msg.probe === true) {
+          this._answerProbe(conn)
+          return
+        }
         // Only devices already known through the relay (or that present a fresh
         // pairing code) may join the LAN mesh — the core decides.
         let accepted = false
@@ -411,6 +476,35 @@ export class LanTransport {
     this._handleClose(conn, false)
     // Let the reject frame flush before tearing the socket down (a bare destroy()
     // right after write can lose it, leaving the dialer with only 'unreachable').
+    const sock = conn?.socket
+    if (sock && typeof sock.end === 'function') {
+      try { sock.end() } catch { try { conn.close?.() } catch { /* ignore */ } }
+      const timer = setTimeout(() => { try { sock.destroy?.() } catch { /* ignore */ } }, 250)
+      timer.unref?.()
+    } else {
+      try { conn.close?.() } catch { /* ignore */ }
+    }
+  }
+
+  /**
+   * Reply to an unauthenticated `lan.hello` probe: send ONLY the public LAN
+   * identity (the same fields a UDP beacon already carries), then half-close
+   * like `_rejectConn` so the frame flushes. No auth, no state change.
+   */
+  _answerProbe(conn) {
+    conn.rejected = true
+    this.pending.delete(conn)
+    const lanPort = Number(this.port ?? this.lanPort ?? this.core?.lanPort ?? 0) || 0
+    const lanAddrs = Array.isArray(this.core?.lanAddrs)
+      ? this.core.lanAddrs.map(a => (typeof a === 'string' ? a : a?.address)).filter(a => typeof a === 'string' && a)
+      : []
+    const reply = {
+      type: 'lan.probe', protocol: PROTOCOL,
+      deviceId: this.core.deviceId, name: this.core.deviceName,
+      lanPort, lanAddrs,
+    }
+    try { conn.send?.(JSON.stringify(reply)) } catch { /* ignore */ }
+    this._handleClose(conn, false)
     const sock = conn?.socket
     if (sock && typeof sock.end === 'function') {
       try { sock.end() } catch { try { conn.close?.() } catch { /* ignore */ } }
@@ -596,6 +690,120 @@ export class LanTransport {
     if (!h || !Number.isInteger(p)) return ''
     const code = pairCode === undefined || pairCode === null ? '' : String(pairCode)
     return this.failures.get(`${h}:${p}:${code}`) || ''
+  }
+
+  /**
+   * No-code probe: dial a possible pairing endpoint and learn its public LAN
+   * identity + LAN port/addresses, without pairing, authenticating, or touching
+   * any core state. Never throws; resolves one of:
+   *   { ok:true, deviceId, name, lanPort, lanAddrs }
+   *   { ok:false, reason }  reason ∈ 'lan-off' | 'invalid-host-port' | 'timeout'
+   *                         | 'refused' | 'unreachable' | 'bad-probe' | 'self'
+   *
+   * "refused" is best-effort: Node's WebSocket 'error' event is a bare
+   * TypeError with no `code` on some runtimes. We look for ECONNREFUSED /
+   * "connection refused" in `error.code`, `error.errors[].code`, `error.cause`
+   * and `error.message`; if none of those carry it the failure is reported as
+   * 'unreachable' (which also covers DNS / other network errors).
+   */
+  probe(host, port, options = {}) {
+    if (!this.started) return Promise.resolve({ ok: false, reason: 'lan-off' })
+    const h = String(host || '').trim()
+    const p = Number(port)
+    if (!h || !Number.isInteger(p) || p < 1 || p > 65535) {
+      return Promise.resolve({ ok: false, reason: 'invalid-host-port' })
+    }
+    const key = `${h}:${p}`
+    const existing = this.probing.get(key)
+    if (existing) return existing
+    const timeout = positiveNumber(options?.timeoutMs, this.connectTimeoutMs)
+    const urlHost = h.includes(':') && !h.startsWith('[') ? `[${h}]` : h
+    const url = `ws://${urlHost}:${p}${LAN_PATH}`
+
+    const entry = { settled: false, cancel: null }
+    const promise = new Promise((resolve) => {
+      let ws
+      let done = false
+      let timer = null
+      let cancel = null
+      const finish = (result) => {
+        if (done) return
+        done = true
+        entry.settled = true
+        if (timer) { clearTimeout(timer); timer = null }
+        if (this.probing.get(key) === entry.promise) this.probing.delete(key)
+        if (cancel) this.probeCancels.delete(cancel)
+        resolve(result)
+      }
+      cancel = () => {
+        finish({ ok: false, reason: 'lan-off' })
+        try { ws?.close?.() } catch { /* ignore */ }
+      }
+      entry.cancel = cancel
+      this.probeCancels.add(cancel)
+      try {
+        ws = new WebSocket(url)
+      } catch {
+        finish({ ok: false, reason: 'unreachable' })
+        return
+      }
+      this.dialSockets.add(ws)
+      timer = setTimeout(() => {
+        finish({ ok: false, reason: 'timeout' })
+        try { ws.close() } catch { /* ignore */ }
+      }, timeout)
+      timer.unref?.()
+
+      ws.addEventListener('open', () => {
+        if (done) return
+        try {
+          // Probe hello: no pairCode, no card, no signature. The server answers
+          // with `lan.probe` and closes; it must not treat us as paired.
+          ws.send(JSON.stringify({
+            type: 'lan.hello', protocol: PROTOCOL, probe: true,
+            deviceId: this.core.deviceId, name: this.core.deviceName,
+          }))
+        } catch {
+          finish({ ok: false, reason: 'unreachable' })
+          try { ws.close() } catch { /* ignore */ }
+        }
+      })
+
+      ws.addEventListener('message', (ev) => {
+        if (done) return
+        let msg
+        try { msg = JSON.parse(String(ev.data)) } catch {
+          finish({ ok: false, reason: 'bad-probe' })
+          try { ws.close() } catch { /* ignore */ }
+          return
+        }
+        // A probe-capable server answers `lan.probe`; anything else (lan.reject
+        // from an old build, a welcome, a frame...) means we cannot probe it.
+        if (msg?.type !== 'lan.probe') {
+          finish({ ok: false, reason: 'bad-probe' })
+          try { ws.close() } catch { /* ignore */ }
+          return
+        }
+        const parsed = parseProbeReply(msg, this.core.deviceId)
+        finish(parsed)
+        try { ws.close() } catch { /* ignore */ }
+      })
+
+      ws.addEventListener('close', () => {
+        this.dialSockets.delete(ws)
+        if (!done) finish({ ok: false, reason: 'unreachable' })
+      })
+      ws.addEventListener('error', (ev) => {
+        const err = ev?.error ?? ev
+        const refused = isConnectionRefusedError(err)
+        finish({ ok: false, reason: refused ? 'refused' : 'unreachable' })
+        try { ws.close() } catch { /* ignore */ }
+      })
+    })
+    entry.promise = promise
+    if (entry.settled) return promise
+    this.probing.set(key, promise)
+    return promise
   }
 
   _makeDialerConn(ws, id, remote) {

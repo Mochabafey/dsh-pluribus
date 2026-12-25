@@ -430,8 +430,21 @@ window.__ModuleLoader__.load({
       'pair.myCode.generate': '生成配对码',
       'pair.myCode.hint': '把配对码或二维码给对方；一次性，重新生成会替换旧的。',
       'pair.qr.hint': '让对方用相机扫这个二维码，或在它的「同乐者 → 配对」里扫；也可以直接念下面的地址 + 配对码。',
-      'pair.manual': '用地址配对',
+      'pair.manual': '输入信息卡 · join us',
       'pair.manual.code': '对方配对码',
+      'pair.input.ip': '对方 IP',
+      'pair.input.ipPlaceholder': '192.168.1.114',
+      'pair.input.port': '端口',
+      'pair.input.portPlaceholder': '8080',
+      'pair.input.uri': '配对 URI',
+      'pair.input.uriHint': '粘贴对方屏幕或二维码里的 http://…/pair?... 链接（也支持 pluribus://pair?...）。',
+      'pair.input.hint': '三种填法任选其一：① IP + 端口 + 6 位配对码；② 粘贴完整配对 URI；③ 在 IP 框里粘贴 ip:端口。',
+      'pair.input.needIp': '请填写对方 IP',
+      'pair.input.badPort': '请填写有效端口（1-65535）',
+      'pair.input.needCode': '请填写 6 位配对码',
+      'pair.input.uriNoCode': '链接里没有配对码，请在设备上生成新的二维码',
+      'pair.input.codeLabel': '6 位配对码',
+      'pair.input.codeDigit': '配对码第 {n} 位',
       'pair.paste.label': '粘贴配对链接',
       'pair.paste.placeholder': 'http://…/pair?... 或 pluribus://pair?...',
       'pair.paste.connect': '连接',
@@ -440,6 +453,9 @@ window.__ModuleLoader__.load({
       'pair.card.refresh': '刷新',
       'pair.card.pin': '固定',
       'pair.card.pinned': '已固定',
+      'pair.card.name': '设备名',
+      'pair.card.id': '设备 ID',
+      'pair.card.ip': 'IP 地址',
       'pair.card.code': '当前配对码',
       'pair.card.expired': '已过期，请点「刷新」生成新配对码',
       'pair.card.burned': '已失效，请重新生成',
@@ -449,6 +465,7 @@ window.__ModuleLoader__.load({
       'pair.card.pinnedHint': '已固定：进入本页不会重新生成配对码；停留本页时每 10 分钟仍会轮换，也可点「刷新」立即生成。',
       'pair.card.expires': '有效期至 {time}',
       'pair.card.uri': '配对链接',
+      'pair.card.copy': '复制',
       'pair.outgoing.title': '已发出的邀请',
       'pair.outgoing.pair': '配对',
       'pair.outgoing.cancel': '取消',
@@ -507,12 +524,38 @@ window.__ModuleLoader__.load({
       'pair.fail.missing-signature': '身份校验失败',
       'pair.fail.bad-signature': '身份校验失败',
       'pair.fail.unknown': '配对失败，请重试',
+      'pair.fail.invalid-host-port': '请输入有效的 IP 和端口',
+      'pair.fail.lan-off': '本机局域网未监听',
+      'pair.fail.refused': '连接被拒绝（端口未开放）',
+      'pair.fail.bad-probe': '对方设备不支持搜索配对（可能版本较旧），请直接输入配对码',
+      'pair.fail.self': '不能连接本机设备',
+      'pair.probe.found': '已发现设备 {name}',
+      'pair.probe.title': '搜索设备',
+      'pair.probe.hint': '填 IP 和端口（不填码），点「搜索」看看是不是同乐者设备。',
+      'pair.probe.search': '搜索',
+      'pair.probe.searching': '搜索中…',
+      'pair.probe.foundLabel': '已发现设备',
+      'pair.probe.clickToPair': '点击配对',
+      'pair.probe.codePrompt': '请输入对方屏幕上显示的 6 位配对码',
+      'pair.probe.code': '对方屏幕上的配对码',
+      'pair.probe.pair': '配对',
+      'pair.probe.cancel': '取消',
+      'pair.probe.endpoints': '地址',
       'pair.personal.title': '个人信息',
-      'pair.personal.unavailable': '账号不可用',
-      'pair.personal.signedOut': '未登录',
-      'pair.personal.failed': '读取账号资料失败',
+      'pair.personal.unset': '未设置',
       'pair.personal.userId': '用户 ID',
       'pair.personal.scan': '扫描添加',
+      'pair.personal.save': '保存',
+      'pair.personal.saving': '保存中…',
+      'pair.personal.saved': '已保存个人资料',
+      'pair.personal.saveFailed': '保存失败',
+      'pair.personal.loadFailed': '读取个人资料失败',
+      'pair.personal.name': '昵称',
+      'pair.personal.namePlaceholder': '给本机起个名字（不含 @）',
+      'pair.personal.hint': '本机自定义资料，用来区分不同设备和 agent；只保存在本机，并随设备名片共享给已配对设备。',
+      'pair.personal.err.empty': '昵称不能为空',
+      'pair.personal.err.at': '昵称不能包含 @',
+      'pair.personal.err.long': '昵称不能超过 32 个字符',
       'confirm.again': '再点一次确认',
       'confirm.cancel': '取消',
       'global.refresh': '刷新',
@@ -558,6 +601,12 @@ window.__ModuleLoader__.load({
       'devices.unblock': '解除拉黑',
       'devices.unblock.hint': '解除后该设备可重新配对；之前的房间成员关系不会恢复。',
       'devices.offline': '离线',
+      'devices.ip': 'IP',
+      'devices.port': '端口',
+      'devices.discovered': '发现设备',
+      'devices.paired': '已配对设备',
+      'devices.connected': '已连接',
+      'devices.discoveredCount': '已发现 {count} 台',
       'group.title': '分组',
       'group.builtin': '内置',
       'group.builtin.local': '本地',
@@ -688,8 +737,21 @@ window.__ModuleLoader__.load({
       'pair.myCode.generate': 'Generate code',
       'pair.myCode.hint': 'Give this code or QR to the other device (one-time; generating again replaces it).',
       'pair.qr.hint': 'Have the other device scan this QR code with its camera (or in its Pluribus → Pairing); you can also just read out the address + code below.',
-      'pair.manual': 'Pair by address',
+      'pair.manual': 'Enter pairing info · join us',
       'pair.manual.code': 'Their pairing code',
+      'pair.input.ip': 'Their IP',
+      'pair.input.ipPlaceholder': '192.168.1.114',
+      'pair.input.port': 'Port',
+      'pair.input.portPlaceholder': '8080',
+      'pair.input.uri': 'Pairing URI',
+      'pair.input.uriHint': 'Paste the http://…/pair?... link from the other screen or QR (pluribus://pair?... also works).',
+      'pair.input.hint': 'Pick any one of the three: ① IP + port + 6-digit code; ② paste a full pairing URI; ③ paste ip:port into the IP field.',
+      'pair.input.needIp': 'Enter the other device\'s IP',
+      'pair.input.badPort': 'Enter a valid port (1-65535)',
+      'pair.input.needCode': 'Enter the 6-digit pairing code',
+      'pair.input.uriNoCode': 'The link carries no pairing code; generate a new QR on the device',
+      'pair.input.codeLabel': '6-digit pairing code',
+      'pair.input.codeDigit': 'Pairing code digit {n}',
       'pair.paste.label': 'Paste pairing link',
       'pair.paste.placeholder': 'http://…/pair?... or pluribus://pair?...',
       'pair.paste.connect': 'Connect',
@@ -698,6 +760,9 @@ window.__ModuleLoader__.load({
       'pair.card.refresh': 'Refresh',
       'pair.card.pin': 'Pin',
       'pair.card.pinned': 'Pinned',
+      'pair.card.name': 'Device name',
+      'pair.card.id': 'Device ID',
+      'pair.card.ip': 'IP address',
       'pair.card.code': 'Current pairing code',
       'pair.card.expired': 'Expired — click Refresh to generate a new code',
       'pair.card.burned': 'Invalidated — generate a new code',
@@ -707,6 +772,7 @@ window.__ModuleLoader__.load({
       'pair.card.pinnedHint': 'Pinned: entering this page does not regenerate the code; while you stay here it still rotates every 10 minutes, or click Refresh now.',
       'pair.card.expires': 'Valid until {time}',
       'pair.card.uri': 'Pairing link',
+      'pair.card.copy': 'Copy',
       'pair.outgoing.title': 'Sent invites',
       'pair.outgoing.pair': 'Pair',
       'pair.outgoing.cancel': 'Cancel',
@@ -765,12 +831,38 @@ window.__ModuleLoader__.load({
       'pair.fail.missing-signature': 'Identity verification failed',
       'pair.fail.bad-signature': 'Identity verification failed',
       'pair.fail.unknown': 'Pairing failed; please try again',
+      'pair.fail.invalid-host-port': 'Enter a valid IP and port',
+      'pair.fail.lan-off': 'The LAN listener on this device is not running',
+      'pair.fail.refused': 'Connection refused (port closed)',
+      'pair.fail.bad-probe': 'This device does not support pairing search (older version); enter the code directly',
+      'pair.fail.self': 'You cannot connect to this device itself',
+      'pair.probe.found': 'Device found: {name}',
+      'pair.probe.title': 'Find a device',
+      'pair.probe.hint': 'Fill in IP and port (no code yet) and tap Search to see if it is a Pluribus device.',
+      'pair.probe.search': 'Search',
+      'pair.probe.searching': 'Searching…',
+      'pair.probe.foundLabel': 'Device found',
+      'pair.probe.clickToPair': 'Click to pair',
+      'pair.probe.codePrompt': 'Enter the 6-digit code shown on the other device',
+      'pair.probe.code': 'Code on their screen',
+      'pair.probe.pair': 'Pair',
+      'pair.probe.cancel': 'Cancel',
+      'pair.probe.endpoints': 'Address',
       'pair.personal.title': 'Personal info',
-      'pair.personal.unavailable': 'Account unavailable',
-      'pair.personal.signedOut': 'Not signed in',
-      'pair.personal.failed': 'Could not load the account profile',
+      'pair.personal.unset': 'Not set',
       'pair.personal.userId': 'User ID',
       'pair.personal.scan': 'Scan to add',
+      'pair.personal.save': 'Save',
+      'pair.personal.saving': 'Saving…',
+      'pair.personal.saved': 'Profile saved',
+      'pair.personal.saveFailed': 'Save failed',
+      'pair.personal.loadFailed': 'Could not load the local profile',
+      'pair.personal.name': 'Name',
+      'pair.personal.namePlaceholder': 'A name for this device (no @)',
+      'pair.personal.hint': 'A local profile to tell devices/agents apart; stored on this device and shared with paired devices in its card.',
+      'pair.personal.err.empty': 'Name must not be empty',
+      'pair.personal.err.at': 'Name must not contain @',
+      'pair.personal.err.long': 'Name must be at most 32 characters',
       'confirm.again': 'Click again to confirm',
       'confirm.cancel': 'Cancel',
       'global.refresh': 'Refresh',
@@ -816,6 +908,12 @@ window.__ModuleLoader__.load({
       'devices.unblock': 'Unblock',
       'devices.unblock.hint': 'The device can pair again; its old room memberships are not restored.',
       'devices.offline': 'offline',
+      'devices.ip': 'IP',
+      'devices.port': 'Port',
+      'devices.discovered': 'Discovered devices',
+      'devices.paired': 'Paired devices',
+      'devices.connected': 'Connected',
+      'devices.discoveredCount': '{count} discovered',
       'group.title': 'Groups',
       'group.builtin': 'built-in',
       'group.builtin.local': 'Local',
@@ -1014,6 +1112,14 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
 .pluribus-pair-waiting { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .pluribus-pair-shown-code { font-size:20px; letter-spacing:0.18em; padding:4px 10px; }
 .pluribus-paste-input { min-width:220px; }
+.pluribus-pair-inputrow { display:flex; gap:8px; flex-wrap:wrap; }
+.pluribus-pair-ipfield { flex:1 1 200px; }
+.pluribus-pair-portfield { flex:0 0 110px; }
+.pluribus-pair-codecells { display:flex; gap:6px; flex-wrap:wrap; }
+.pluribus-pair-code-cell { width:36px; height:44px; text-align:center; font-size:20px; font-weight:600; padding:0; }
+.pluribus-pair-code-cell.filled { border-color:var(--dsw-alias-border-l3); }
+.pluribus-pair-uriline { align-items:center; }
+.pluribus-pair-uri-row { word-break:break-all; font-size:11px; flex:1; min-width:160px; }
 /* ---- pairing QR code ---- */
 .pluribus-pair-qr { display:flex; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-top:6px; }
 .pluribus-pair-qrcode { flex:none; border-radius:var(--dsw-radius-md); border:0.5px solid var(--dsw-alias-border-l1); background:#fff; }
@@ -1830,79 +1936,30 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       return pairParamsResult(parsePairQuery(query))
     }
 
-    // ---------------------------------------------------------------- personal info (account remote)
+    // ---------------------------------------------------------------- local profile helpers
 
-    /** Resolve the account Remote service lazily; missing service → null (never throws). */
-    function resolveAccountService(ctx) {
-      try {
-        const remoteName = 'remote'
-        const remote = ctx?.remote ?? (typeof ctx?.get === 'function' ? ctx.get(remoteName) : undefined)
-        const fromRemote = remote && typeof remote === 'object' ? remote.account : undefined
-        if (fromRemote && typeof fromRemote.getState === 'function') return fromRemote
-        if (typeof ctx?.get === 'function') {
-          for (const name of [remoteName + '.account', 'account']) {
-            try {
-              const svc = ctx.get(name)
-              if (svc && typeof svc.getState === 'function') return svc
-            } catch { /* next */ }
-          }
-        }
-        const direct = ctx?.account
-        if (direct && typeof direct.getState === 'function') return direct
-      } catch { /* unavailable */ }
-      return null
+    /** First character of the local profile name (or '?' when unset), upper-cased. */
+    function profileInitial(userName) {
+      const name = String(userName ?? '').trim()
+      return name ? name.slice(0, 1).toUpperCase() : '?'
     }
 
-    /** Account client identity for getProfile (version / active locale / UTC offset in seconds). */
-    function accountClientMetadata(locale, version) {
-      const ver = (typeof version === 'string' && version) ? version
-        : (typeof process !== 'undefined' && process?.env?.DSH_CLIENT_VERSION) || 'unknown'
-      return {
-        version: ver,
-        locale: typeof locale === 'string' && locale ? locale : 'zh',
-        timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
-      }
+    /** Stable avatar palette index from the userId hash (no image upload; initial + colour). */
+    const PROFILE_AVATAR_COLORS = ['#4f7cff', '#0e9f6e', '#d97706', '#9333ea', '#dc2626', '#0e7490', '#be185d', '#4d7c0f']
+    function profileAvatarColor(userId) {
+      const id = String(userId ?? '')
+      let hash = 0
+      for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) >>> 0
+      return PROFILE_AVATAR_COLORS[hash % PROFILE_AVATAR_COLORS.length]
     }
 
-    function activeLocaleOf(ctx) {
-      try {
-        const snap = ctx?.locale?.getSnapshot?.()
-        if (snap && typeof snap.active === 'string') return snap.active
-        if (typeof ctx?.locale?.active === 'string') return ctx.locale.active
-      } catch { /* default */ }
-      return 'zh'
-    }
-
-    /** RemoteResult<T> | T → { ok, value }. */
-    function unwrapRemoteResult(result) {
-      if (result && typeof result === 'object' && typeof result.ok === 'boolean' && ('value' in result || 'error' in result)) {
-        return result.ok ? { ok: true, value: result.value } : { ok: false, value: undefined }
-      }
-      return { ok: true, value: result }
-    }
-
-    /**
-     * Read the signed-in account profile without writing anything anywhere:
-     * getState → signed-out / credential-stored → getProfile(clientMetadata) →
-     * ready / failed. Missing service or thrown calls degrade to a state label.
-     * Account data is never sent to core/relay or persisted to state.json.
-     */
-    async function loadPersonalProfile(account, locale, version) {
-      if (!account || typeof account.getState !== 'function') return { state: 'unavailable' }
-      let rawState
-      try { rawState = await account.getState() } catch { return { state: 'unavailable' } }
-      const st = unwrapRemoteResult(rawState)
-      if (!st.ok) return { state: 'unavailable' }
-      const view = st.value
-      if (!view || view.status !== 'credential-stored') return { state: 'signed-out' }
-      if (typeof account.getProfile !== 'function') return { state: 'failed' }
-      let rawProfile
-      try { rawProfile = await account.getProfile(accountClientMetadata(locale, version)) } catch { return { state: 'failed' } }
-      const pr = unwrapRemoteResult(rawProfile)
-      if (!pr.ok || !pr.value) return { state: 'failed' }
-      const outcome = pr.value
-      if (outcome.status !== 'ready' || !outcome.value) return { state: 'failed' }
-      return { state: 'ready', profile: outcome.value }
+    /** Pure validation mirroring core.setProfile (returns an error key or '' when valid). */
+    function profileNameError(name) {
+      const next = String(name ?? '').trim()
+      if (!next) return 'pair.personal.err.empty'
+      if (next.includes('@')) return 'pair.personal.err.at'
+      if (next.length > 32) return 'pair.personal.err.long'
+      return ''
     }
 
     // ----- source header helper (conversation.chat.user.before)
@@ -2803,15 +2860,35 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
       const [pairInfo, setPairInfo] = useState(null)
       const pairInfoRef = useRef(null)
       const [pairPinned, setPairPinned] = useState(() => pairCardStore.isPinned())
-      const [pairAddr, setPairAddr] = useState('')
+      // Input info card (three independent entry methods sharing one 连接 action):
+      //   IP + port, the 6-digit code (six cells), or a full pairing URI.
+      const [pairIp, setPairIp] = useState('')
+      const [pairPort, setPairPort] = useState('')
       const [pairCodeInput, setPairCodeInput] = useState('')
       const [pairPaste, setPairPaste] = useState('')
+      const [pairCodeFocus, setPairCodeFocus] = useState(0)
+      // 方式3 两段式: IP+port → pair.probe → 「已发现设备 <name>」 → 点击配对 → 输码框 → lan.pair
+      const [probeState, setProbeState] = useState(null)   // { deviceId, name, endpoints, host, port }
+      const [probeError, setProbeError] = useState('')
+      const [probeBusy, setProbeBusy] = useState(false)
+      const [probeCodeOpen, setProbeCodeOpen] = useState(false)
+      const [probeCode, setProbeCode] = useState('')
+      const [probeDialError, setProbeDialError] = useState('')
+      const [probeDailing, setProbeDailing] = useState(false)
+      const codeCellRefs = useRef([])
+      const focusCodeCell = (i) => { try { const el = codeCellRefs.current[i]; if (el && typeof el.focus === 'function') el.focus() } catch { /* no DOM */ } }
       const [inviteDrafts, setInviteDrafts] = useState({})
       // Outgoing invite rows (inviter types the peer's code) + per-row error text.
       const [outgoingDrafts, setOutgoingDrafts] = useState({})
-      // Personal info card (account remote): { state: 'loading'|'unavailable'|'signed-out'|'failed'|'ready', profile? }
-      const [personal, setPersonal] = useState({ state: 'loading' })
-      const [avatarFailed, setAvatarFailed] = useState(false)
+      // Personal info card (local self-defined profile from Host profile.get):
+      //   profile: { userName, userId, avatar }; loadState: 'loading'|'ready'|'failed'.
+      const [profile, setProfile] = useState(null)
+      const [profileLoad, setProfileLoad] = useState('loading')
+      const [profileDraft, setProfileDraft] = useState(null)
+      const [profileBusy, setProfileBusy] = useState(false)
+      const [profileError, setProfileError] = useState('')
+      const profileDraftRef = useRef(null)
+      const profileLoadedRef = useRef(false)
       const [pairFocus, setPairFocus] = useState(0)
       const pairSectionRef = useRef(null)
       const [, bumpSeen] = useState(0)
@@ -2974,21 +3051,23 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [ctx])
 
-      // ---- personal info card: resolve the account remote lazily; a missing
-      // service never throws and never blocks the other sections.
+      // ---- personal info card: the LOCAL self-defined profile from Host profile.get.
+      // Loaded once on mount (and after a save); a poll never overwrites the draft.
       useEffect(() => {
         let alive = true
-        setAvatarFailed(false)
         ;(async () => {
-          let account = null
-          try { account = resolveAccountService(ctx) } catch { account = null }
-          if (!account) { if (alive) setPersonal({ state: 'unavailable' }); return }
           try {
-            const res = await loadPersonalProfile(account, activeLocaleOf(ctx))
+            const res = await call(ctx, 'profile.get', {})
             if (!alive) return
-            setPersonal(res.state === 'ready' ? { state: 'ready', profile: res.profile || {} } : { state: res.state })
+            const p = res && typeof res === 'object' ? res : {}
+            setProfile({ userName: String(p.userName || ''), userId: String(p.userId || ''), avatar: String(p.avatar || '') })
+            setProfileLoad('ready')
+            if (!profileLoadedRef.current) {
+              profileLoadedRef.current = true
+              setProfileDraft(String(p.userName || ''))
+            }
           } catch {
-            if (alive) setPersonal({ state: 'unavailable' })
+            if (alive) setProfileLoad('failed')
           }
         })()
         return () => { alive = false }
@@ -3197,19 +3276,142 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         } catch (e) { setError(`${t('error')}: ${e?.message || e}`) }
         finally { setBusy('') }
       }
-      const pairManual = async () => {
-        const raw = pairAddr.trim()
-        const i = raw.lastIndexOf(':')
-        const host = i > 0 ? raw.slice(0, i) : raw
-        const port = i > 0 ? Number(raw.slice(i + 1)) : NaN
-        if (!host || !Number.isFinite(port)) { setError(t('lan.pair.bad')); return }
-        await runManualPair(host, port, pairCodeInput.trim())
+      /**
+       * Shared 「连接」 for the three independent input methods of the input info card:
+       *   1. IP + port + 6-digit code (separate fields);
+       *   2. a full pairing URI (http(s)://…/pair?… or pluribus://pair?…);
+       *   3. legacy compatibility: an `ip:port` string pasted into the IP field is split.
+       * Any one of them drives the same `lan.pair {host, port, code}`.
+       */
+      const pairConnect = async () => {
+        const uriText = pairPaste.trim()
+        if (uriText) {
+          const parsed = parsePairUri(uriText)
+          if (!parsed) { setError(t('pair.paste.invalid')); return }
+          if (!parsed.code) { setError(t('pair.input.uriNoCode')); return }
+          await runManualPair(parsed.host, parsed.port, parsed.code)
+          return
+        }
+        let host = pairIp.trim()
+        let portText = pairPort.trim()
+        // Legacy: an "ip:port" pasted into the IP field is split automatically.
+        if (host.includes(':')) {
+          const i = host.lastIndexOf(':')
+          const tail = host.slice(i + 1)
+          if (/^\d+$/.test(tail)) { host = host.slice(0, i); if (!portText) portText = tail }
+        }
+        if (!host) { setError(t('pair.input.needIp')); return }
+        const port = portText === '' ? 8788 : Number(portText)
+        if (!Number.isInteger(port) || port < 1 || port > 65535) { setError(t('pair.input.badPort')); return }
+        const code = pairCodeInput.replace(/\D/g, '').slice(0, 6)
+        if (code.length !== 6) { setError(t('pair.input.needCode')); return }
+        await runManualPair(host, port, code)
       }
-      /** Paste a http://…/pair?... or pluribus://pair?... link → lan.pair {host, port, code}. */
-      const pairFromPaste = async () => {
-        const parsed = parsePairUri(pairPaste)
-        if (!parsed) { setError(t('pair.paste.invalid')); return }
-        await runManualPair(parsed.host, parsed.port, parsed.code || '')
+      // Back-compat aliases used by older call sites/tests: both go through pairConnect.
+      const pairManual = pairConnect
+      const pairFromPaste = pairConnect
+
+      /**
+       * 方式3 第一段: IP + port → pair.probe (NO pairing code, no trust, no code consumed).
+       * On success shows 「已发现设备 <name>」 + 「点击配对」; the code box only appears
+       * after clicking 点击配对 and only then does lan.pair carry a code.
+       */
+      const probePeer = async () => {
+        if (probeBusy) return
+        let host = pairIp.trim()
+        let portText = pairPort.trim()
+        if (host.includes(':')) {
+          const i = host.lastIndexOf(':')
+          const tail = host.slice(i + 1)
+          if (/^\d+$/.test(tail)) { host = host.slice(0, i); if (!portText) portText = tail }
+        }
+        if (!host) { setProbeError(t('pair.input.needIp')); return }
+        const port = portText === '' ? 8788 : Number(portText)
+        if (!Number.isInteger(port) || port < 1 || port > 65535) { setProbeError(t('pair.input.badPort')); return }
+        setProbeBusy(true)
+        setProbeError('')
+        setProbeDialError('')
+        setProbeCodeOpen(false)
+        setProbeCode('')
+        try {
+          const res = await call(ctx, 'pair.probe', { host, port })
+          if (!res || res.ok !== true) {
+            setProbeState(null)
+            setProbeError(pairFailureText(t, res?.reason, res?.error))
+            return
+          }
+          setProbeState({
+            deviceId: String(res.deviceId || ''), name: String(res.name || res.deviceId || ''),
+            endpoints: Array.isArray(res.endpoints) ? res.endpoints : [], host, port,
+          })
+          setNotice(t('pair.probe.found', { name: res.name || res.deviceId || '' }))
+        } catch (e) {
+          setProbeState(null)
+          setProbeError(e?.message || String(e))
+        } finally { setProbeBusy(false) }
+      }
+      /** 方式3 第二段: 点击配对 → open the code box (still no dial yet). */
+      const openProbeCode = () => {
+        if (!probeState) return
+        setProbeCodeOpen(true)
+        setProbeDialError('')
+        setProbeCode('')
+      }
+      /** 方式3 第二段: only now dial WITH the code (lan.pair {host, port, code}). */
+      const dialProbe = async () => {
+        if (!probeState || probeDailing) return
+        const code = probeCode.replace(/\D/g, '').slice(0, 6)
+        if (code.length !== 6) { setProbeDialError(t('pair.input.needCode')); return }
+        setProbeDailing(true)
+        setProbeDialError('')
+        try {
+          const res = await call(ctx, 'lan.pair', { host: probeState.host, port: probeState.port, code })
+          let failText = ''
+          if (res !== true) failText = (await pairFailureNotice()) || t('lan.pair.failed')
+          await load()
+          if (res === true) {
+            setError('')
+            setNotice(t('lan.pair.ok'))
+            setProbeState(null); setProbeCodeOpen(false); setProbeCode('')
+          } else {
+            setNotice('')
+            setProbeDialError(failText)
+          }
+        } catch (e) {
+          setProbeDialError(e?.message || String(e))
+        } finally { setProbeDailing(false) }
+      }
+
+      /** 6-cell code editing: digits only; typing advances, Backspace/arrows move. */
+      const setCodeCell = (index, rawValue, focusSetter) => {
+        const digits = String(rawValue ?? '').replace(/\D/g, '')
+        const current = pairCodeInput.padEnd(6, ' ').slice(0, 6).split('')
+        if (digits.length > 1) {
+          // Paste (or an IME burst) fills from the first cell onwards.
+          const next = digits.slice(0, 6)
+          setPairCodeInput(next)
+          if (focusSetter) focusSetter(Math.min(next.length, 5))
+          return
+        }
+        current[index] = digits
+        setPairCodeInput(current.join('').replace(/ +$/, ''))
+        if (digits && index < 5 && focusSetter) focusSetter(index + 1)
+      }
+      const onCodeCellKeyDown = (index, e, focusSetter) => {
+        const key = e?.key
+        if (key === 'Backspace') {
+          if (!pairCodeInput[index] && index > 0) {
+            if (e.preventDefault) e.preventDefault()
+            const current = pairCodeInput.padEnd(6, ' ').slice(0, 6).split('')
+            current[index - 1] = ' '
+            setPairCodeInput(current.join('').replace(/ +$/, ''))
+            if (focusSetter) focusSetter(index - 1)
+          }
+          return
+        }
+        if (key === 'ArrowLeft' && index > 0) { if (e.preventDefault) e.preventDefault(); if (focusSetter) focusSetter(index - 1); return }
+        if (key === 'ArrowRight' && index < 5) { if (e.preventDefault) e.preventDefault(); if (focusSetter) focusSetter(index + 1); return }
+        if (key === 'Enter') { if (e.preventDefault) e.preventDefault(); pairConnect() }
       }
       /** INVITED side: 同意 → pair.respond {inviteId, accept:true} (no code sent, never dismiss). */
       const respondInvite = async (inviteId, accept) => {
@@ -3280,6 +3482,26 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
           if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'start' })
         } catch { /* no DOM in tests */ }
         setPairFocus(v => v + 1)
+      }
+      /** Save the local profile nickname through profile.set (draft kept on failure). */
+      const saveProfile = async () => {
+        if (profileBusy) return
+        const draft = String(profileDraft ?? '').trim()
+        const errKey = profileNameError(draft)
+        if (errKey) { setProfileError(t(errKey)); return }
+        setProfileBusy(true)
+        setProfileError('')
+        try {
+          const saved = await call(ctx, 'profile.set', { userName: draft })
+          const p = saved && typeof saved === 'object' ? saved : {}
+          setProfile({ userName: String(p.userName || draft), userId: String(p.userId || profile?.userId || ''), avatar: String(p.avatar || '') })
+          setProfileDraft(String(p.userName || draft))
+          setProfileLoad('ready')
+          setNotice(t('pair.personal.saved'))
+        } catch (e) {
+          // Keep the draft so the user can fix and retry.
+          setProfileError(`${t('pair.personal.saveFailed')}: ${e?.message || e}`)
+        } finally { setProfileBusy(false) }
       }
       const removePeer = (deviceId) => run('peer:' + deviceId, 'peer.remove', { deviceId })
       const blockDevice = (deviceId) => run('peer-block:' + deviceId, 'peer.block', { deviceId })
@@ -3437,36 +3659,46 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         ),
       )
 
-      // ---- personal info card (spec 11.4): account profile from ctx.remote.account.
-      // Read-only: nothing here is persisted to state.json or sent to core/relay.
+      // ---- personal info card: the LOCAL self-defined profile (profile.get / profile.set),
+      // NOT the DeepSeek login account. Avatar = initial + stable colour from userId;
+      // no image upload. The draft is separate React state so a poll never overwrites it.
       const renderPersonal = () => {
-        const profile = personal.profile || {}
-        const name = profile.name || profile.contact || ''
-        const userId = profile.id ? String(profile.id) : ''
-        const avatarUrl = typeof profile.avatarUrl === 'string' ? profile.avatarUrl : ''
-        const initial = (name || '?').trim().slice(0, 1).toUpperCase() || '?'
+        const p = profile || {}
+        const userName = String(p.userName || '')
+        const userId = String(p.userId || '')
+        const configured = Boolean(userName)
+        const initial = profileInitial(userName)
+        const color = profileAvatarColor(userId)
         const body = []
-        if (personal.state === 'loading') {
+        if (profileLoad === 'loading') {
           body.push(h('div', { key: 'loading', className: 'pluribus-global-empty' }, t('loading')))
-        } else if (personal.state === 'unavailable') {
-          body.push(h('div', { key: 'unavailable', className: 'pluribus-global-empty' }, t('pair.personal.unavailable')))
-        } else if (personal.state === 'signed-out') {
-          body.push(h('div', { key: 'signedout', className: 'pluribus-global-empty' }, t('pair.personal.signedOut')))
-        } else if (personal.state === 'failed') {
-          body.push(h('div', { key: 'failed', className: 'pluribus-global-empty' }, t('pair.personal.failed')))
-        } else if (personal.state === 'ready') {
+        } else if (profileLoad === 'failed') {
+          body.push(h('div', { key: 'failed', className: 'pluribus-global-error', role: 'alert' }, t('pair.personal.loadFailed')))
+        } else {
           body.push(h('div', { key: 'identity', className: 'pluribus-personal' },
-            avatarUrl && !avatarFailed
-              ? h('img', {
-                className: 'pluribus-source-avatar pluribus-personal-avatar', src: avatarUrl, alt: name || t('pair.personal.title'),
-                referrerPolicy: 'no-referrer', onError: () => setAvatarFailed(true),
-              })
-              : h('span', { className: 'pluribus-source-avatar pluribus-personal-avatar', 'aria-hidden': 'true' }, initial),
+            h('span', {
+              className: 'pluribus-source-avatar pluribus-personal-avatar', 'aria-hidden': 'true',
+              style: { background: color, color: '#fff' }, 'data-color': color,
+            }, initial),
             h('div', { key: 'text', className: 'pluribus-personal-text' },
-              h('div', { className: 'pluribus-personal-name' }, name || t('pair.personal.signedOut')),
+              h('div', { className: 'pluribus-personal-name' }, configured ? userName : t('pair.personal.unset')),
               userId ? h('div', { className: 'pluribus-muted' }, `${t('pair.personal.userId')}: ${userId}`) : null,
             ),
           ))
+          body.push(h('div', { key: 'edit', className: 'pluribus-admin-inline' },
+            h('input', {
+              className: 'pluribus-input pluribus-profile-name-input', value: profileDraft ?? '', maxLength: 32,
+              placeholder: t('pair.personal.namePlaceholder'), 'aria-label': t('pair.personal.name'),
+              onChange: e => setProfileDraft(e.target.value),
+              onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); saveProfile() } },
+            }),
+            h('button', {
+              type: 'button', className: 'pluribus-btn sm primary pluribus-profile-save', disabled: Boolean(profileBusy) || !String(profileDraft ?? '').trim(),
+              onClick: saveProfile,
+            }, profileBusy ? '…' : t('pair.personal.save')),
+          ))
+          body.push(h('div', { key: 'hint', className: 'pluribus-muted' }, t('pair.personal.hint')))
+          if (profileError) body.push(h('div', { key: 'error', className: 'pluribus-global-error', role: 'alert' }, profileError))
         }
         return h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.personal') },
           h('div', { className: 'pluribus-global-cardhead' },
@@ -3488,13 +3720,22 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
           h('div', { className: 'pluribus-global-cardtitle' }, t('pair.myCode')),
           h('span', { className: 'pluribus-tag' }, t('transport.self')),
         ))
-        cardBody.push(h('div', { key: 'name', className: 'pluribus-admin-inline' },
+        // 配对信息卡 five labelled rows (manuscript card 1): 设备名 / ID / IP / 配对码 / 配对URL.
+        cardBody.push(h('div', { key: 'name', className: 'pluribus-admin-inline pluribus-pair-row pluribus-pair-row-name' },
+          h('span', { className: 'pluribus-label' }, t('pair.card.name')),
           h('span', { className: 'pluribus-global-devicename' }, status?.deviceName || status?.deviceId || '—'),
-          status?.deviceId ? h('code', { className: 'pluribus-code' }, status.deviceId) : null,
         ))
-        if (lanLabels.length) cardBody.push(h('div', { key: 'addrs', className: 'pluribus-global-addrs' },
-          lanLabels.map(label => h('code', { key: label, className: 'pluribus-code pluribus-lan-addr' }, label))))
-        cardBody.push(h('div', { key: 'code', className: 'pluribus-pair-cardcode' },
+        cardBody.push(h('div', { key: 'id', className: 'pluribus-admin-inline pluribus-pair-row pluribus-pair-row-id' },
+          h('span', { className: 'pluribus-label' }, t('pair.card.id')),
+          status?.deviceId ? h('code', { className: 'pluribus-code' }, status.deviceId) : h('span', { className: 'pluribus-muted' }, '—'),
+        ))
+        cardBody.push(h('div', { key: 'addrs', className: 'pluribus-admin-inline pluribus-pair-row pluribus-pair-row-ip' },
+          h('span', { className: 'pluribus-label' }, t('pair.card.ip')),
+          lanLabels.length
+            ? h('span', { className: 'pluribus-global-addrs' }, lanLabels.map(label => h('code', { key: label, className: 'pluribus-code pluribus-lan-addr', title: t('lan.hint') }, label)))
+            : h('span', { className: 'pluribus-muted' }, t('lan.none')),
+        ))
+        cardBody.push(h('div', { key: 'code', className: 'pluribus-pair-cardcode pluribus-pair-row pluribus-pair-row-code' },
           h('span', { className: 'pluribus-label' }, t('pair.card.code')),
           card.showCode
             ? h('code', { className: 'pluribus-code pluribus-pair-code' }, card.code)
@@ -3514,6 +3755,18 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
           }, card.pinned ? t('pair.card.pinned') : t('pair.card.pin')),
         ))
         cardBody.push(h('div', { key: 'hint', className: 'pluribus-muted pluribus-global-hint' }, card.pinned ? t('pair.card.pinnedHint') : t('pair.card.autoHint')))
+        // 配对URL 行 (five rows: 设备名 / ID / IP / 配对码 / 配对URL); only while a code is open —
+        // a stale URI is never shown for expired/burned/none.
+        if (qrUri) {
+          cardBody.push(h('div', { key: 'uriline', className: 'pluribus-admin-inline pluribus-pair-uriline pluribus-pair-row pluribus-pair-row-uri' },
+            h('span', { className: 'pluribus-label' }, t('pair.card.uri')),
+            h('code', { className: 'pluribus-code pluribus-pair-uri-row' }, qrUri),
+            h('button', {
+              type: 'button', className: 'pluribus-btn sm pluribus-pair-uri-copy',
+              onClick: () => { try { if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) navigator.clipboard.writeText(qrUri).catch(() => {}) } catch { /* ignore */ } },
+            }, t('pair.card.copy')),
+          ))
+        }
         if (qrUri) {
           cardBody.push(h('div', { key: 'qr', className: 'pluribus-pair-qr' },
             qrMatrixSvg(qrUri),
@@ -3586,33 +3839,122 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
           )
         })
 
-        const manualCard = h('div', { key: 'manual', className: 'pluribus-admin-item' },
+        // ---- 输入信息卡 (join us): three independent entry methods, one 连接 action.
+        const codeDigits = pairCodeInput.padEnd(6, ' ').slice(0, 6).split('')
+        const codeComplete = pairCodeInput.replace(/\D/g, '').length === 6
+        const inputCard = h('div', { key: 'manual', className: 'pluribus-admin-item pluribus-input-card' },
           h('div', { className: 'pluribus-global-subhead' }, t('pair.manual')),
-          h('div', { className: 'pluribus-admin-inline' },
-            h('input', {
-              className: 'pluribus-input', value: pairAddr, placeholder: t('lan.pair.addr'), 'aria-label': t('lan.pair.addr'),
-              onChange: e => setPairAddr(e.target.value),
-            }),
-            h('input', {
-              className: 'pluribus-input', value: pairCodeInput, placeholder: t('pair.manual.code'), 'aria-label': t('pair.manual.code'),
-              onChange: e => setPairCodeInput(e.target.value),
-              onKeyDown: e => { if (e.key === 'Enter') pairManual() },
-            }),
-            h('button', { type: 'button', className: 'pluribus-btn sm pluribus-manual-connect', disabled: Boolean(busy) || !pairAddr.trim() || !pairCodeInput.trim(), onClick: pairManual }, t('lan.pair.connect')),
-          ),
-          h('div', { className: 'pluribus-muted' }, t('lan.pair.hint')),
-          h('label', { className: 'pluribus-field' },
-            h('span', { className: 'pluribus-label' }, t('pair.paste.label')),
-            h('div', { className: 'pluribus-admin-inline' },
+          h('div', { className: 'pluribus-muted' }, t('pair.input.hint')),
+
+          // ① IP + port + 6-digit code
+          h('div', { className: 'pluribus-pair-inputrow pluribus-pair-inputrow-ipport' },
+            h('label', { className: 'pluribus-field pluribus-pair-ipfield' },
+              h('span', { className: 'pluribus-label' }, t('pair.input.ip')),
               h('input', {
-                className: 'pluribus-input pluribus-paste-input', value: pairPaste, placeholder: t('pair.paste.placeholder'),
-                'aria-label': t('pair.paste.label'), onChange: e => setPairPaste(e.target.value),
-                onKeyDown: e => { if (e.key === 'Enter') pairFromPaste() },
+                className: 'pluribus-input pluribus-pair-ip-input', value: pairIp, placeholder: t('pair.input.ipPlaceholder'),
+                'aria-label': t('pair.input.ip'), inputMode: 'numeric', autoComplete: 'off',
+                onChange: e => setPairIp(e.target.value),
+                onKeyDown: e => { if (e.key === 'Enter') pairConnect() },
               }),
-              h('button', { type: 'button', className: 'pluribus-btn sm pluribus-paste-connect', disabled: Boolean(busy) || !pairPaste.trim(), onClick: pairFromPaste }, t('pair.paste.connect')),
+            ),
+            h('label', { className: 'pluribus-field pluribus-pair-portfield' },
+              h('span', { className: 'pluribus-label' }, t('pair.input.port')),
+              h('input', {
+                className: 'pluribus-input pluribus-pair-port-input', value: pairPort, placeholder: t('pair.input.portPlaceholder'),
+                'aria-label': t('pair.input.port'), inputMode: 'numeric', autoComplete: 'off',
+                onChange: e => setPairPort(e.target.value),
+                onKeyDown: e => { if (e.key === 'Enter') pairConnect() },
+              }),
             ),
           ),
-          h('div', { className: 'pluribus-muted' }, t('pair.paste.hint')),
+          h('div', { className: 'pluribus-field pluribus-pair-codefield' },
+            h('span', { className: 'pluribus-label' }, t('pair.input.codeLabel')),
+            h('div', { className: 'pluribus-pair-codecells', role: 'group', 'aria-label': t('pair.input.codeLabel') },
+              codeDigits.map((digit, index) => h('input', {
+                key: 'codecell-' + index, ref: (el) => { codeCellRefs.current[index] = el },
+                className: 'pluribus-input pluribus-pair-code-cell' + (digit.trim() ? ' filled' : ''),
+                value: digit.trim(),
+                maxLength: 1, inputMode: 'numeric', autoComplete: 'one-time-code', type: 'text',
+                'aria-label': t('pair.input.codeDigit', { n: index + 1 }),
+                'data-code-index': index,
+                onChange: e => setCodeCell(index, e.target.value, (i) => { setPairCodeFocus(i); focusCodeCell(i) }),
+                onKeyDown: e => onCodeCellKeyDown(index, e, (i) => { setPairCodeFocus(i); focusCodeCell(i) }),
+                onPaste: e => {
+                  try {
+                    const text = String(e?.clipboardData?.getData?.('text') ?? '')
+                    const digits = text.replace(/\D/g, '').slice(0, 6)
+                    if (digits) { if (e.preventDefault) e.preventDefault(); setPairCodeInput(digits); setPairCodeFocus(Math.min(digits.length, 5)); focusCodeCell(Math.min(digits.length, 5)) }
+                  } catch { /* no clipboard in tests */ }
+                },
+              })),
+            ),
+          ),
+
+          // ② full pairing URI
+          h('label', { className: 'pluribus-field' },
+            h('span', { className: 'pluribus-label' }, t('pair.input.uri')),
+            h('input', {
+              className: 'pluribus-input pluribus-paste-input', value: pairPaste, placeholder: t('pair.paste.placeholder'),
+              'aria-label': t('pair.input.uri'), onChange: e => setPairPaste(e.target.value),
+              onKeyDown: e => { if (e.key === 'Enter') pairConnect() },
+            }),
+            h('div', { className: 'pluribus-muted' }, t('pair.input.uriHint')),
+          ),
+
+          h('div', { className: 'pluribus-admin-inline' },
+            h('button', {
+              type: 'button', className: 'pluribus-btn sm primary pluribus-manual-connect',
+              disabled: Boolean(busy), onClick: pairConnect,
+            }, t('lan.pair.connect')),
+          ),
+          h('div', { className: 'pluribus-muted' }, t('lan.pair.hint')),
+
+          // ---- 方式3 两段式 (搜索 → 点击配对 → 输码): IP + port only, NO code yet.
+          h('div', { className: 'pluribus-global-subhead' }, t('pair.probe.title')),
+          h('div', { className: 'pluribus-muted' }, t('pair.probe.hint')),
+          h('div', { className: 'pluribus-admin-inline pluribus-probe-row' },
+            h('button', {
+              type: 'button', className: 'pluribus-btn sm pluribus-probe-search',
+              disabled: Boolean(busy) || probeBusy, onClick: probePeer,
+            }, probeBusy ? t('pair.probe.searching') : t('pair.probe.search')),
+          ),
+          probeError ? h('div', { className: 'pluribus-global-error pluribus-probe-error', role: 'alert' }, probeError) : null,
+          probeState
+            ? h('div', { className: 'pluribus-admin-item pluribus-probe-result' },
+              h('div', { className: 'pluribus-admin-itemhead' },
+                h('span', { className: 'pluribus-dot on' }),
+                h('span', { className: 'pluribus-global-devicename' }, `${t('pair.probe.foundLabel')}: ${probeState.name || probeState.deviceId}`),
+                probeState.endpoints.length ? h('span', { className: 'pluribus-muted' }, probeState.endpoints.join(' · ')) : h('span', { className: 'pluribus-muted' }, `${probeState.host}:${probeState.port}`),
+              ),
+              !probeCodeOpen
+                ? h('div', { className: 'pluribus-admin-inline' },
+                  h('button', {
+                    type: 'button', className: 'pluribus-btn sm primary pluribus-probe-pair',
+                    disabled: Boolean(busy), onClick: openProbeCode,
+                  }, t('pair.probe.clickToPair')),
+                )
+                : h('div', { className: 'pluribus-probe-codebox' },
+                  h('div', { className: 'pluribus-muted' }, t('pair.probe.codePrompt')),
+                  h('div', { className: 'pluribus-admin-inline' },
+                    h('input', {
+                      className: 'pluribus-input pluribus-probe-code-input', value: probeCode,
+                      placeholder: '123456', 'aria-label': t('pair.probe.code'), inputMode: 'numeric', maxLength: 6,
+                      onChange: e => setProbeCode(String(e.target.value || '').replace(/\D/g, '').slice(0, 6)),
+                      onKeyDown: e => { if (e.key === 'Enter') dialProbe() },
+                    }),
+                    h('button', {
+                      type: 'button', className: 'pluribus-btn sm primary pluribus-probe-dial',
+                      disabled: Boolean(busy) || probeDailing, onClick: dialProbe,
+                    }, probeDailing ? '…' : t('pair.probe.pair')),
+                    h('button', {
+                      type: 'button', className: 'pluribus-btn sm pluribus-probe-cancel',
+                      disabled: Boolean(busy), onClick: () => { setProbeCodeOpen(false); setProbeCode(''); setProbeDialError('') },
+                    }, t('pair.probe.cancel')),
+                  ),
+                  probeDialError ? h('div', { className: 'pluribus-global-error pluribus-probe-dial-error', role: 'alert' }, probeDialError) : null,
+                ),
+            )
+            : null,
         )
 
         return h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.pair'), ref: pairSectionRef },
@@ -3643,45 +3985,78 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
             ? h('div', { className: 'pluribus-global-empty' }, t('pair.outgoing.empty'))
             : outgoingRows,
 
-          manualCard,
+          inputCard,
         )
       }
 
-      const renderDevices = () => h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.devices') },
-        h('div', { className: 'pluribus-global-cardhead' },
-          h('div', { className: 'pluribus-global-cardtitle' }, t('admin.section.devices'), h('span', { className: 'pluribus-global-count' }, `· ${peers.length + 1}`)),
-        ),
-        h('div', { className: 'pluribus-global-device' },
-          h('span', { className: 'pluribus-dot on' }),
-          h('span', { className: 'pluribus-global-devicename' }, status?.deviceName || selfId || '—'),
-          h('span', { className: 'pluribus-tag' }, t('transport.self')),
-          lanLabels.length ? h('span', { className: 'pluribus-muted' }, lanLabels[0]) : null,
-        ),
-        peers.length === 0 ? h('div', { className: 'pluribus-global-empty' }, t('global.noPeers')) : peers.map(p => h('div', { key: p.deviceId || p.name, className: 'pluribus-global-device' },
-          h('span', { className: 'pluribus-dot' + (p.online !== false ? ' on' : '') }),
-          h('span', { className: 'pluribus-global-devicename' }, p.name || p.deviceId || '?'),
-          p.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
-          p.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
-          p.online === false ? h('span', { className: 'pluribus-tag' }, t('devices.offline')) : null,
-          p.dispatchPolicy ? h('span', { className: 'pluribus-tag' }, t(`settings.policy.${p.dispatchPolicy}`)) : null,
-          deviceEndpoint(p) ? h('span', { className: 'pluribus-muted' }, deviceEndpoint(p)) : null,
-          p.lastSeen ? h('span', { className: 'pluribus-muted' }, stampLabel(p.lastSeen)) : null,
-          confirmButton('peer-remove:' + p.deviceId, t('devices.remove'), t('devices.remove.confirm'), () => removePeer(p.deviceId)),
-          confirmButton('peer-block:' + p.deviceId, t('devices.block'), t('devices.block.confirm'), () => blockDevice(p.deviceId)),
-        )),
-        // Blocked devices are gone from `peers`, so they get their own rows: this
-        // is the only way back (拉黑 = remove + block, 解除拉黑 = may pair again).
-        (state.blocked || []).length ? h('div', { className: 'pluribus-global-subhead' }, t('devices.blocked', { count: state.blocked.length })) : null,
-        (state.blocked || []).map(id => h('div', { key: 'blocked:' + id, className: 'pluribus-global-device' },
-          h('span', { className: 'pluribus-dot' }),
-          h('code', { className: 'pluribus-code' }, id),
-          h('button', {
-            type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy),
-            onClick: () => unblockPeer(id),
-          }, t('devices.unblock')),
-        )),
-        (state.blocked || []).length ? h('div', { className: 'pluribus-muted' }, t('devices.unblock.hint')) : null,
-      )
+      const renderDevices = () => {
+        const discovered = Array.isArray(state.discovered) ? state.discovered : []
+        const blocked = Array.isArray(state.blocked) ? state.blocked : []
+        const discoveredRow = (d) => {
+          const ip = Array.isArray(d.lanAddrs) && d.lanAddrs.length ? d.lanAddrs[0] : (d.host || '')
+          const port = Number(d.lanPort || d.port) || 0
+          return h('div', { key: 'disc:' + d.deviceId, className: 'pluribus-global-device pluribus-discovered-row' },
+            h('span', { className: 'pluribus-dot on' }),
+            h('span', { className: 'pluribus-global-devicename' }, d.name || d.deviceId),
+            d.platform ? h('span', { className: 'pluribus-tag' }, d.platform) : null,
+            h('span', { className: 'pluribus-muted pluribus-device-ip' }, `${t('devices.ip')} ${ip || '—'}`),
+            h('span', { className: 'pluribus-muted pluribus-device-port' }, `${t('devices.port')} ${port || '—'}`),
+            h('button', {
+              type: 'button', className: 'pluribus-btn sm primary pluribus-device-pair',
+              disabled: Boolean(busy), onClick: () => inviteDiscovered(d),
+            }, t('pair.invite')),
+          )
+        }
+        return h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.devices') },
+          h('div', { className: 'pluribus-global-cardhead' },
+            h('div', { className: 'pluribus-global-cardtitle' }, t('admin.section.devices'), h('span', { className: 'pluribus-global-count' }, `· ${peers.length + 1}`)),
+          ),
+          h('div', { className: 'pluribus-global-device' },
+            h('span', { className: 'pluribus-dot on' }),
+            h('span', { className: 'pluribus-global-devicename' }, status?.deviceName || selfId || '—'),
+            h('span', { className: 'pluribus-tag' }, t('transport.self')),
+            lanLabels.length ? h('span', { className: 'pluribus-muted' }, lanLabels[0]) : null,
+          ),
+
+          // ---- discovered (not paired yet): 「配对」 → pair.invite
+          h('div', { className: 'pluribus-global-subhead' }, t('devices.discovered')),
+          discovered.length === 0
+            ? h('div', { className: 'pluribus-global-empty pluribus-discovered-empty' }, t('pair.discovered.empty'))
+            : discovered.map(discoveredRow),
+          h('div', { className: 'pluribus-muted pluribus-discovered-count' }, t('devices.discoveredCount', { count: discovered.length })),
+
+          // ---- paired devices (已连接 / 离线): unpair / block keep their 2-step confirm
+          h('div', { className: 'pluribus-global-subhead' }, t('devices.paired')),
+          peers.length === 0 ? h('div', { className: 'pluribus-global-empty' }, t('global.noPeers')) : peers.map(p => {
+            const connected = p.online !== false && (p.transport === 'lan' || p.transport === 'relay')
+            return h('div', { key: p.deviceId || p.name, className: 'pluribus-global-device', 'data-paired': '1' },
+              h('span', { className: 'pluribus-dot' + (connected ? ' on' : '') }),
+              h('span', { className: 'pluribus-global-devicename' }, p.name || p.deviceId || '?'),
+              connected ? h('span', { className: 'pluribus-tag done pluribus-device-connected' }, t('devices.connected')) : null,
+              p.transport === 'lan' ? h('span', { className: 'pluribus-tag lan' }, t('transport.lan')) : null,
+              p.transport === 'relay' ? h('span', { className: 'pluribus-tag relay' }, t('transport.relay')) : null,
+              p.online === false ? h('span', { className: 'pluribus-tag' }, t('devices.offline')) : null,
+              p.dispatchPolicy ? h('span', { className: 'pluribus-tag' }, t(`settings.policy.${p.dispatchPolicy}`)) : null,
+              deviceEndpoint(p) ? h('span', { className: 'pluribus-muted' }, deviceEndpoint(p)) : null,
+              p.lastSeen ? h('span', { className: 'pluribus-muted' }, stampLabel(p.lastSeen)) : null,
+              confirmButton('peer-remove:' + p.deviceId, t('devices.remove'), t('devices.remove.confirm'), () => removePeer(p.deviceId)),
+              confirmButton('peer-block:' + p.deviceId, t('devices.block'), t('devices.block.confirm'), () => blockDevice(p.deviceId)),
+            )
+          }),
+          // Blocked devices are gone from `peers`, so they get their own rows: this
+          // is the only way back (拉黑 = remove + block, 解除拉黑 = may pair again).
+          blocked.length ? h('div', { className: 'pluribus-global-subhead' }, t('devices.blocked', { count: blocked.length })) : null,
+          blocked.map(id => h('div', { key: 'blocked:' + id, className: 'pluribus-global-device' },
+            h('span', { className: 'pluribus-dot' }),
+            h('code', { className: 'pluribus-code' }, id),
+            h('button', {
+              type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy),
+              onClick: () => unblockPeer(id),
+            }, t('devices.unblock')),
+          )),
+          blocked.length ? h('div', { className: 'pluribus-muted' }, t('devices.unblock.hint')) : null,
+        )
+      }
 
       const renderGroups = () => h('section', { className: 'pluribus-global-card', 'aria-label': t('admin.section.groups') },
         h('div', { className: 'pluribus-global-cardhead' },
@@ -3765,7 +4140,7 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
                 className: 'pluribus-input', value: draft.goal, 'aria-label': t('room.new.goal'), placeholder: t('room.new.goalPlaceholder'),
                 onChange: e => setRoomDraft(r, { goal: e.target.value }),
               }),
-              h('button', { type: 'button', className: 'pluribus-btn sm', disabled: Boolean(busy) || !String(draft.title || '').trim(), onClick: () => saveRoom(r) }, t('room.rename.submit')),
+              h('button', { type: 'button', className: 'pluribus-btn sm pluribus-room-save', disabled: Boolean(busy) || !String(draft.title || '').trim(), onClick: () => saveRoom(r) }, t('room.rename.submit')),
               confirmButton('room-delete:' + r.id, t('room.delete'), t('room.delete.confirm'), () => deleteRoom(r.id)),
             ),
             h('div', { className: 'pluribus-global-subhead' }, `${t('room.members')} · ${(r.members || []).length}`),
@@ -3972,7 +4347,7 @@ html[data-platform='darwin'] .pluribus-global-head { padding-top:calc(28px + var
         dockTasks,
         pairFailureText, pairFailureTextOf, outgoingInviteOf, incomingInviteOf, pairCardState,
         PAIR_REFRESH_MS, pairCardStore, pairPinnedRotator, liveIncomingInvites, hasLiveIncoming, pairCardView, createPairRefresher,
-        parsePairUri, resolveAccountService, accountClientMetadata, loadPersonalProfile,
+        parsePairUri, profileInitial, profileAvatarColor, profileNameError,
         mentionSource, noteMentionCache, mentionLexicon, subscribeMentionLexicon, __resetMentionCache,
         qrEncode, qrMatrixSvg,
       },

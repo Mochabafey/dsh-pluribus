@@ -4,6 +4,52 @@
 > 每轮做完事情后，在本文件顶部追加一条「最新状态」，不要删除历史。本文件原名 `cross-device-dsh-plugin-PROGRESS.md`。
 > 相关文档：[PLAN](pluribus-PLAN.md)（设计与里程碑）、[IDEAS](pluribus-IDEAS.md)（待办/缺陷/想法）。
 
+## 最新状态（2026-12-25，配对 UI 缺口补齐：本机资料 / 输入卡三口径 / 设备页 / 方式3 两段式 / 无码探测）
+
+**一条硬规则不变**：任何配对路径都只有一端出码、另一端输码。本轮只补 UI 缺口，不动已生效的配对码/二维码/邀请/固定/@ 变蓝。
+
+**波次与测试（最终全量 467/467；基线 427/427，新增 40 项）**
+- 波 1（并行）：A1 core.js `state.profile` + `profile.get`/`profile.set` + `tests/profile.test.mjs`（10/10）；A2 dshgo.js 面板同步 + tests/dshgo 66/66 + views/pluribus.json（5 个 tab：配对/设备/分组/房间/我的；最坏 v2 53 节点 / v1 32 节点）。
+- 波 2（并行）：B1 lan.js 无认证探测路径 + core.probePair + `pair.probe` RPC + `tests/pair-probe.test.mjs`（6/6）；B2 client.js 个人信息卡改读本机 profile（删掉 `resolveAccountService` / `loadPersonalProfile` / `accountClientMetadata` / `unwrapRemoteResult` / `activeLocaleOf` 与 package.json 的 ui-settings-account 依赖）。
+- 波 3（串行，都在 client.js）：C1 输入信息卡三口径 + 配对信息卡五行/配对URL 行；C2 设备页 + 方式3 两段式（probe → 点击配对 → 输码）。client 101 → 111/111。
+- 波 4（主会话）：审 diff、跑全量、更新 README / DETAIL / 本文件。
+- 校验：`node --test tests/` → **467 tests / 467 pass / 0 fail**（连续多次复跑；偶发一次 `tests/lan.test.mjs` 的「LAN direct path works and survives relay outage」超时是既有 flake——该测试靠 relay 的 12s 后台重拨 + 12s waitFor，复跑 6 次该用例与 5 次 lan.test 全绿，与本轮改动无关，未改该测试）。`ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test tests/merge-roundtrip.test.mjs` → 1/1。
+
+**改了哪些文件**
+- Host：`src/host/core.js`（profile 状态/校验/card 广播 + probePair）、`src/host/lan.js`（probe 路径：`lan.hello probe:true` → `lan.probe` 应答后关闭）、`src/host/dshgo.js`（面板同步）、`index.js`（`profile.get`/`profile.set`/`pair.probe`）、`src/host/discovery.js` 未动。
+- Client：`client.js`（个人信息卡改本机 profile；输入信息卡三口径 + 6 格码；配对信息卡五行；设备页；方式3 两段式；新 i18n zh/en 同步）、`package.json`（移除 `@deepseek-ai/dsh-client-ui-settings-account`，inject 6 项）、`views/pluribus.json`。
+- 测试：新增 `tests/profile.test.mjs`、`tests/pair-probe.test.mjs`；改 `tests/client.test.mjs`、`tests/branding.test.mjs`、`tests/dshgo.test.mjs`。
+- 文档：`README.md`（配对说明 + 测试数 467）、`docs/DETAIL.md`、本文件。
+
+**本机自定义资料（不是 DeepSeek 登录账号）**
+- `state.profile = { userName, userId, avatar }`：`userId` 由 `state.deviceId` 的 sha256 派生 `DSHO###`（首次固定、跨重启稳定）；老 state 无 profile 时 `normalizeLoadedState()` 补默认并落盘；`userName` 默认 `''`（未设置）。
+- `profile.set` 校验与 `setDeviceName` 同规格：非空、≤32 字符、不含 `@`；`avatar` 可选（≤64 清洗）。`card()` 与 `status()` 带 profile，随设备名片广播给对端（`ensurePeerCard` 合并），**不写进房间消息**。
+- client 个人信息卡：读 `profile.get`、写 `profile.set`；头像 = 首字母 + 按 userId 哈希的稳定配色（`profileAvatarColor`），不上传图片；四态（未设置/已设置/保存中/保存失败）+ 读取失败都有 UI 与测试；保存失败保留草稿、轮询不覆盖草稿；「扫描添加」定位配对区。不再出现「账号不可用」。
+
+**无码探测（方式3 第一段）**
+- `pair.probe({host,port})` → `core.probePair` → `lan.probe`：发 `lan.hello {probe:true}`（无 pairCode/card/签名），服务端在 `acceptLanHello` 之前回 `lan.probe {deviceId,name,lanPort,lanAddrs}` 后半关闭。成功 `{ok:true,deviceId,name,lanPort,lanAddrs,endpoints}`；失败 `{ok:false,reason,error}`，reason：`invalid-host-port` / `lan-off` / `timeout` / `refused` / `unreachable` / `bad-probe` / `self`（refused 为 best-effort：Node 的 WebSocket error 常无 code，关闭端口可能报 unreachable）。
+- 安全约束（tests/pair-probe.test.mjs 逐条断言）：探测不建立信任（不进 conns/pending、不调 acceptLanHello、不写 peers）；不消耗/不作废配对码（20 次探测后 `lanPairCode` 不变、`lanPairFails` 不变、原码仍能配对）；不绕过配对（探测后仍需带码）；`lan.probe` 应答只含 6 个公开字段，不含配对码/私钥/公钥/card/settings。
+- 旧版本对端不认识 probe：会走普通 hello → `lan.reject` → 我们归为 `bad-probe`（提示「对方设备不支持搜索配对（可能版本较旧），请直接输入配对码」）；注意旧版服务端若正开着码，会把无码 hello 记一次错码计数（旧版行为，新版服务端不会）。
+
+**输入信息卡 / 配对信息卡 / 设备页**
+- 输入信息卡：IP 与端口拆成两个输入框（占位 192.168.1.114 / 8080）；6 位码 = 6 个独立格子（逐位输入自动前进、粘贴 6 位自动填满、退格回上一格、←→ 移动、回车提交）；配对 URI 独立输入框；三者共用「连接」→ `lan.pair {host,port,code}`（URI 优先，走 `parsePairUri`；IP 框里粘贴 `ip:端口` 自动拆分兼容）。
+- 配对信息卡五行：设备名 / 设备 ID / IP 地址 / 当前配对码 / 配对URL（`pair.card.uri`，可复制）；无码（none/expired/burned）时不显示旧 URI 与旧二维码。
+- 设备页：分「发现设备」（每行 IP + 端口 + 「邀请配对」→ `pair.invite`，底部「已发现 N 台」）与「已配对设备」（已连接显示「已连接」，离线显示「离线」；解除配对/拉黑保留两步确认）；无发现设备显示空态。
+- 方式3 两段式：IP + 端口（不填码）→「搜索」→ `pair.probe` → 「已发现设备 <名字>」+「点击配对」→ 才出现输码框 → `lan.pair` 带码拨号；探测失败显示具体原因（超时/不可达/被拒绝/不支持等）；码错显示具体原因且可重试；成功后清空探测状态。
+- DSH Go 面板（手机）同步：统一输入信息卡（IP / 端口 / 6 位码 / 配对 URI 四个 textField + 一个 `pairConnect`）；配对信息卡「配对链接」行（有码才显示）；设备 tab 发现设备（点条目邀请）+ 已发现 N 台 + 已配对设备「已连接」+ IP:端口；新增「我的」tab（本机 profile 只读行 + `profileSave` 表单，v1 只读 profile 行）；节点预算最坏 v2 53 / v1 32。
+
+**真机 / 未验证（如实）**
+- 本轮**未做真机验收**、未重启 DSH；client.js 改动需刷新 Web GUI、Host 改动需重启 DSH 才生效。
+- 真机待验：个人信息卡显示/保存（`profile.get/set`）、输入信息卡三个口径与 6 格码粘贴/逐位/退格、配对信息卡五项齐全、设备页发现设备「邀请配对」+ 底部台数、方式3 搜到设备→点击配对→输码成功、连续探测 20 次后对方码仍有效（单测已覆盖，真机待验）、手机 DSH Go 新 tab/输入卡/我的 tab。
+- DSH Go 真实 bridge 的 v2 多字段 form / 5 个 tab / `profileSave` 待验证；bridge 仍无 dialog/sheet；邀请到达不能把面板置前（沿用上轮结论，仅 refresh）。
+- `docs/DETAIL.md` 已同步配对说明；DSH Go 的「我的」tab 账号资料在手机端未验证。
+
+**顺手改了/发现**
+- `README.md` 测试数 427 → 467，配对说明补输入卡三口径/设备页/个人资料/方式3。
+- 既有断言按新 UI 逐条更新：删掉 3 个旧 account 个人卡测试与 accountClientMetadata 断言 → 新增 5 个本机 profile 测试；`manual/paste` 旧测试改为输入卡三口径；设备页 `pluribus-global-device` 行保持 class 不变（兼容两步确认测试）；`pairCardState` 测试保留；branding 断言 inject 改 6 项并加「不含 remote.account / 无 account helper」。
+- 旧 `pairManual`/`pairFromPaste` 仍作为 `pairConnect` 别名保留；旧 `pair.invite` 的「邀请配对」按钮文本保留（设备页发现行用它）。
+- 一个既有 flake：`tests/lan.test.mjs` 的 LAN direct path 测试偶发 12s 超时（relay 重拨节奏 + 负载），与本轮无关，未改；复跑稳定。
+
 ## 最新状态（2026-12-24，v0.3.0 返工：配对重做（一端出码、一端输码）+ @ 提及变蓝）
 
 **一条硬规则**：任何配对路径都只有一端出码、另一端输码。邀请流程：被邀请方点「同意」后出码并停在弹窗里等待；邀请方输这一次码并拨号。pair.accept / pair.reject 走 UDP 单播（此时双方还没有 LAN/relay 连接，不能走 frame）。

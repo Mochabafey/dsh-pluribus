@@ -105,10 +105,12 @@ test('client bundle registers pluribus slots and uses the new brand + locale key
   assert.match(src, /conn\.rpc\.call\('\/api', 'pluribus'/)
 })
 
-test('client boot manifest pins the exact dsh.client.inject list (input-trigger + account UI rows included)', () => {
-  // Order is the boot dependency list: the two appending rows are the client
-  // plugins whose services this bundle reaches for (ctx.inputTriggers via a
-  // nested inject; ctx.remote.account via the ui-settings-account package).
+test('client boot manifest pins the exact dsh.client.inject list (input-trigger row only; no account UI row)', () => {
+  // Order is the boot dependency list: the appending row is the client plugin
+  // whose service this bundle reaches for (ctx.inputTriggers via a nested
+  // inject). The personal info card reads the LOCAL self-defined profile from
+  // the Host (profile.get/profile.set) — NOT the DeepSeek account, so the
+  // ui-settings-account package is deliberately not a dependency.
   assert.equal(pkg.version, '0.3.0', 'version untouched')
   assert.equal(pkg.dsh.client.platform, 'web')
   assert.equal(pkg.dsh.client.immediately, true)
@@ -119,14 +121,21 @@ test('client boot manifest pins the exact dsh.client.inject list (input-trigger 
     '@deepseek-ai/dsh-client-ui-chat',
     '@deepseek-ai/dsh-client-ui-session',
     '@deepseek-ai/dsh-client-ui-input-trigger',
-    '@deepseek-ai/dsh-client-ui-settings-account',
   ])
+  assert.equal(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-settings-account'), false, 'no account UI dependency')
   // The bundle's own module-level inject stays minimal; the trigger service is
   // reached through a nested ctx.inject(['inputTriggers'], …), not declared here.
   const src = read('client.js')
   assert.match(src, /inject: \['slots', 'connection', 'locale'\]/)
   assert.match(src, /ctx\.inject\(\['inputTriggers'\]/)
   assert.match(src, /registerSource\(mentionSource\)/)
+  // The personal card is the local profile, never the DeepSeek login account.
+  assert.equal(src.includes('remote.account'), false, 'client no longer reads ctx.remote.account')
+  assert.equal(src.includes('resolveAccountService'), false, 'account resolver removed')
+  assert.equal(src.includes('loadPersonalProfile'), false, 'account profile loader removed')
+  assert.equal(src.includes('accountClientMetadata'), false, 'account metadata helper removed')
+  assert.match(src, /profile\.get/)
+  assert.match(src, /profile\.set/)
 })
 
 test('docs and detail are rebranded, no stale title or docs link', () => {

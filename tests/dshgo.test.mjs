@@ -159,8 +159,18 @@ function fakeCore() {
     pairWithInvite: async () => ({ ok: true, deviceId: 'p1' }),
     cancelOutgoingInvite: () => ({ ok: true }),
     pairViaLan: async () => true,
+    profileData: { userName: '小手机', userId: 'DSHO317', avatar: '' },
+    profile: () => ({ ...core.profileData }),
+    setProfile: ({ userName, avatar } = {}) => {
+      const name = String(userName ?? '').trim()
+      if (!name) throw new Error('profile name must not be empty')
+      if (name.includes('@')) throw new Error('profile name must not contain "@"')
+      if (name.length > 32) throw new Error('profile name must be at most 32 characters')
+      core.profileData = { ...core.profileData, userName: name, ...(typeof avatar === 'string' ? { avatar } : {}) }
+      return { ...core.profileData }
+    },
   }
-  for (const name of ['newLanPairCode', 'invitePair', 'removePeer', 'blockDevice', 'unblockPeer', 'createGroup', 'deleteGroup', 'createRoom', 'deleteRoom', 'kickMember', 'respondPairInvite', 'pairWithInvite', 'cancelOutgoingInvite', 'pairViaLan']) {
+  for (const name of ['newLanPairCode', 'invitePair', 'removePeer', 'blockDevice', 'unblockPeer', 'createGroup', 'deleteGroup', 'createRoom', 'deleteRoom', 'kickMember', 'respondPairInvite', 'pairWithInvite', 'cancelOutgoingInvite', 'pairViaLan', 'setProfile']) {
     const fn = core[name]
     core[name] = (...args) => { calls.push({ name, args }); return fn(...args) }
   }
@@ -352,25 +362,31 @@ test('dshGo view (v1 caps): sections present, no keyValue status wall, budget ok
   }
 })
 
-test('dshGo view (v2 caps): tabs 配对/设备/分组/房间 with form inputs, budget ok', async (t) => {
+test('dshGo view (v2 caps): tabs 配对/设备/分组/房间/我的 with form inputs, budget ok', async (t) => {
   const { calls } = await setup(t)
   const def = calls[0].def
   const view = def.view({ sessionId: 's1' }, V2_CAPS)
   assert.equal(view.v, 2)
   assert.equal(view.type, 'tabs')
-  assert.deepEqual(view.items.map(i => i.label), ['配对', '设备', '分组', '房间'])
+  assert.deepEqual(view.items.map(i => i.label), ['配对', '设备', '分组', '房间', '我的'])
   assert.equal(componentTypes(view).has('keyValue'), false)
   const text = JSON.stringify(view)
-  assert.ok(text.includes('data.form.host'), 'manual address input is a data.form draft')
+  assert.ok(text.includes('data.form.host'), 'IP input is a data.form draft')
+  assert.ok(text.includes('data.form.port'), 'port input is a data.form draft')
   assert.ok(text.includes('data.form.code'), 'pairing code input is a data.form draft')
-  assert.ok(text.includes('pairManual'))
+  assert.ok(text.includes('data.form.pairUrl'), 'pairing URI input is a data.form draft')
+  assert.ok(text.includes('"submit":"pairConnect"'), 'one shared connect action')
+  // The old separate forms were replaced by the unified input card.
+  assert.equal(text.includes('pairManual'), false, 'old manual form action is gone from the view')
+  assert.equal(text.includes('pairPastedUrl'), false, 'old paste-URL form action is gone from the view')
+  assert.equal(text.includes('用地址和配对码连接'), false)
   const stats = viewStats(view)
   assert.ok(stats.nodes <= 120, `nodes ${stats.nodes}`)
   assert.ok(stats.depth <= 8, `depth ${stats.depth}`)
   assert.ok(Buffer.byteLength(text) <= 32768)
   // English labels too
   const en = def.view({}, { ...V2_CAPS, locale: 'en' })
-  assert.deepEqual(en.items.map(i => i.label), ['Pairing', 'Devices', 'Groups', 'Rooms'])
+  assert.deepEqual(en.items.map(i => i.label), ['Pairing', 'Devices', 'Groups', 'Rooms', 'Me'])
 })
 
 test('dshGo view: scan action only when a camera/scan capability exists', async (t) => {
@@ -646,6 +662,195 @@ test('dshGo actions: pairManual deferred result calls core.pairViaLan and report
   const out2 = def.actions.pairManual({}, { value: { values: { 'data.form.host': '192.168.1.9', 'data.form.port': '8788', 'data.form.code': '000000' } } })
   const effects2 = [].concat(await out2.result())
   assert.ok(effects2.some(e => e.toast && /失败/.test(e.toast)))
+})
+
+// ── pairConnect: the unified input info card action ──────────────────────────
+
+test('dshGo actions: pairConnect with IP + port + code calls pairViaLan and clears the drafts', async (t) => {
+  const { core, def } = setupFake(t)
+  const out = def.actions.pairConnect({}, { value: { values: {
+    'data.form.host': ' 192.168.1.9 ', 'data.form.port': '8788', 'data.form.code': '111111', 'data.form.pairUrl': '',
+  } } })
+  assert.ok(out.pending, 'pairConnect is deferred')
+  const effects = [].concat(await out.result())
+  assert.deepEqual(core.calls.at(-1), { name: 'pairViaLan', args: [{ host: '192.168.1.9', port: 8788, code: '111111' }] })
+  assert.ok(effects.some(e => e.toast === '配对成功'))
+  assert.ok(effects.some(e => e.patch && e.patch.form && e.patch.form.host === '' && e.patch.form.port === '' && e.patch.form.code === '' && e.patch.form.pairUrl === ''), 'clears all four drafts after success')
+  assert.equal(effects.some(e => e.refresh), false, 'deferred effects never carry refresh')
+  // the snapshot also carries the new drafts as empty strings
+  const snap = snapOf(def)
+  for (const key of ['host', 'port', 'code', 'pairUrl', 'profileName']) assert.equal(typeof snap.form[key], 'string', `form.${key} exists`)
+
+  // default port 8788 when the port field is left empty
+  const defPort = def.actions.pairConnect({}, { value: { values: { 'data.form.host': '192.168.1.9', 'data.form.code': '222222' } } })
+  await defPort.result()
+  assert.deepEqual(core.calls.at(-1), { name: 'pairViaLan', args: [{ host: '192.168.1.9', port: 8788, code: '222222' }] })
+})
+
+test('dshGo actions: pairConnect with a pasted URI parses http and pluribus links and dials pairViaLan', async (t) => {
+  const { core, def } = setupFake(t)
+  const form = (values) => ({ value: { values } })
+  const httpUrl = 'http://192.168.1.5:8788/pair?host=192.168.1.9&port=8788&code=123456&deviceId=p1'
+  // URI wins over whatever is in the IP/port/code fields
+  const out = def.actions.pairConnect({}, form({
+    'data.form.pairUrl': `  ${httpUrl}  `, 'data.form.host': '10.0.0.1', 'data.form.port': '9999', 'data.form.code': '000000',
+  }))
+  assert.ok(out.pending)
+  const effects = [].concat(await out.result())
+  assert.deepEqual(core.calls.at(-1), { name: 'pairViaLan', args: [{ host: '192.168.1.9', port: 8788, code: '123456' }] })
+  assert.ok(effects.some(e => e.toast === '配对成功'))
+  assert.ok(effects.some(e => e.patch && e.patch.form && e.patch.form.pairUrl === ''), 'clears the URI draft')
+
+  const legacy = def.actions.pairConnect({}, form({ 'data.form.pairUrl': 'pluribus://pair?host=192.168.1.9&port=8788&code=222222' }))
+  await legacy.result()
+  assert.deepEqual(core.calls.at(-1), { name: 'pairViaLan', args: [{ host: '192.168.1.9', port: 8788, code: '222222' }] })
+
+  // URI without a code → toast explaining how to get a fresh QR, no dial
+  const before = core.calls.length
+  const noCode = def.actions.pairConnect({}, form({ 'data.form.pairUrl': 'http://192.168.1.9:8788/pair?host=192.168.1.9&port=8788' }))
+  assert.ok(noCode.toast && noCode.toast.includes('没有配对码'))
+  assert.equal(noCode.pending, undefined)
+  assert.equal(core.calls.length, before)
+
+  // invalid URI → toast, no dial
+  const bad = def.actions.pairConnect({}, form({ 'data.form.pairUrl': 'https://example.com/not-pair' }))
+  assert.ok(bad.toast && bad.toast.includes('不是有效的配对链接'))
+  assert.equal(core.calls.length, before)
+})
+
+test('dshGo actions: pairConnect validates the IP / port / code fields', (t) => {
+  const { core, def } = setupFake(t)
+  const before = core.calls.length
+  const form = (values) => ({ value: { values } })
+  const missingHost = def.actions.pairConnect({}, form({ 'data.form.code': '123456' }))
+  assert.ok(missingHost.toast && missingHost.toast.includes('请填写 IP 地址'))
+  assert.equal(missingHost.pending, undefined)
+  const missingCode = def.actions.pairConnect({}, form({ 'data.form.host': '192.168.1.9', 'data.form.port': '8788' }))
+  assert.ok(missingCode.toast && missingCode.toast.includes('6 位配对码'))
+  const badPort = def.actions.pairConnect({}, form({ 'data.form.host': '192.168.1.9', 'data.form.port': 'abc', 'data.form.code': '123456' }))
+  assert.ok(badPort.toast && badPort.toast.includes('请填写端口'))
+  const rangePort = def.actions.pairConnect({}, form({ 'data.form.host': '192.168.1.9', 'data.form.port': '70000', 'data.form.code': '123456' }))
+  assert.ok(rangePort.toast && rangePort.toast.includes('请填写端口'))
+  assert.equal(core.calls.length, before, 'no core call on validation errors')
+})
+
+test('dshGo actions: pairConnect maps core.lastPairFailure to a specific toast (and keeps the drafts)', async (t) => {
+  const { core, def } = setupFake(t)
+  const form = (values) => ({ value: { values } })
+  const cases = [
+    ['code-mismatch', '不正确'],
+    ['code-burned', '已失效'],
+    ['code-expired', '已过期'],
+    ['timeout', '超时'],
+    ['unreachable', '无法连接'],
+    ['blocked', '拉黑'],
+  ]
+  for (const [reason, needle] of cases) {
+    core.pairViaLan = async () => { core.lastPairFailure = { reason, message: 'x' }; return false }
+    const out = def.actions.pairConnect({}, form({ 'data.form.host': '192.168.1.9', 'data.form.port': '8788', 'data.form.code': '000000' }))
+    const effects = [].concat(await out.result())
+    const toast = effects.find(e => e.toast)
+    assert.ok(toast && toast.toast.includes(needle), `${reason}: toast "${toast && toast.toast}" includes "${needle}"`)
+    assert.ok(toast.toast.length <= 40, `${reason}: toast clipped`)
+    assert.equal(effects.some(e => e.patch), false, `${reason}: drafts kept for retry`)
+  }
+  // no lastPairFailure → generic failure text mentioning 失败
+  core.lastPairFailure = null
+  core.pairViaLan = async () => false
+  const generic = [].concat(await def.actions.pairConnect({}, form({ 'data.form.host': '192.168.1.9', 'data.form.port': '8788', 'data.form.code': '000000' })).result())
+  assert.ok(generic.some(e => e.toast && e.toast.includes('失败')))
+  // thrown error → failure toast, not a throw
+  core.pairViaLan = async () => { throw new Error('boom') }
+  const thrown = [].concat(await def.actions.pairConnect({}, form({ 'data.form.host': '192.168.1.9', 'data.form.port': '8788', 'data.form.code': '000000' })).result())
+  assert.ok(thrown.some(e => e.toast && e.toast.includes('失败')))
+})
+
+// ── personal info card: core.profile() / setProfile (profileSave) ────────────
+
+test('dshGo snapshot: profile comes from core.profile() with a configured flag and a profile line', (t) => {
+  const { core, def } = setupFake(t)
+  let snap = snapOf(def)
+  assert.deepEqual(snap.profile, { userName: '小手机', userId: 'DSHO317', avatar: '' })
+  assert.equal(snap.profileConfigured, true)
+  assert.ok(snap.profileLine.includes('小手机') && snap.profileLine.includes('DSHO317'))
+
+  core.profileData = { userName: '', userId: 'DSHO317', avatar: '' }
+  snap = snapOf(def)
+  assert.equal(snap.profile.userName, '')
+  assert.equal(snap.profileConfigured, false)
+  assert.ok(snap.profileLine.includes('未设置'), 'empty name shows the not-set placeholder')
+  assert.ok(snap.profileLine.includes('not set'))
+
+  // old core without profile(): defensive fallback, no throw
+  core.profile = undefined
+  snap = snapOf(def)
+  assert.deepEqual(snap.profile, { userName: '', userId: '', avatar: '' })
+  assert.equal(snap.profileConfigured, false)
+})
+
+test('dshGo view: personal info card shows userName/userId (or 未设置), v2 has profileSave form, v1 has no form', (t) => {
+  const { core, def } = setupFake(t)
+  for (const caps of [V2_CAPS, { ...V2_CAPS, locale: 'en' }]) {
+    const view = def.view({}, caps)
+    const text = JSON.stringify(view)
+    assert.ok(text.includes('data.profileLine'), 'profile line bound to the snapshot')
+    assert.ok(text.includes('data.form.profileName'), 'v2 edit form field')
+    assert.ok(text.includes('"submit":"profileSave"'), 'v2 profileSave submit')
+    const forms = formsWithSubmit(view, 'profileSave')
+    assert.equal(forms.length, 1)
+    const fields = forms[0].children.filter(c => c.type === 'textField')
+    assert.equal(fields.length, 1)
+    assert.equal(fields[0].bind, 'data.form.profileName')
+    assert.equal(forms[0].submitLabel, caps.locale === 'en' ? 'Save' : '保存')
+    assert.ok(viewStats(view).nodes <= 120)
+  }
+  const zh = JSON.stringify(def.view({}, V2_CAPS))
+  assert.ok(zh.includes('个人信息'))
+  const en = JSON.stringify(def.view({}, { ...V2_CAPS, locale: 'en' }))
+  assert.ok(en.includes('Personal info'))
+  assert.ok(en.includes('Edit name'))
+  // v1: one read-only profile line, no form
+  const v1 = JSON.stringify(def.view({}, V1_CAPS))
+  assert.ok(v1.includes('data.profileLine'), 'v1 includes the profile line')
+  assert.equal(v1.includes('profileSave'), false)
+  assert.equal(v1.includes('data.form.'), false)
+  // the snapshot's profileLine values reflect the real profile
+  assert.ok(snapOf(def).profileLine.includes('小手机'))
+  core.profileData = { userName: '', userId: 'DSHO317', avatar: '' }
+  assert.ok(snapOf(def).profileLine.includes('未设置'))
+})
+
+test('dshGo actions: profileSave calls core.setProfile({userName}) and validates empty/@/too long', (t) => {
+  const { core, def } = setupFake(t)
+  const form = (name) => ({ value: { values: { 'data.form.profileName': name } } })
+  const before = core.calls.length
+  const empty = def.actions.profileSave({}, form('   '))
+  assert.ok(empty.toast && empty.toast.includes('请填写昵称'))
+  const at = def.actions.profileSave({}, form('a@b'))
+  assert.ok(at.toast && at.toast.includes('@'))
+  const long = def.actions.profileSave({}, form('x'.repeat(33)))
+  assert.ok(long.toast && long.toast.includes('32'))
+  assert.equal(core.calls.length, before, 'no core call on validation errors')
+
+  const ok = def.actions.profileSave({}, form('  新昵称  '))
+  assert.deepEqual(core.calls.at(-1), { name: 'setProfile', args: [{ userName: '新昵称' }] })
+  const okEffects = [].concat(ok)
+  assert.ok(okEffects.some(e => e.toast === '已保存个人资料'))
+  assert.ok(okEffects.some(e => e.refresh === true))
+  assert.ok(okEffects.some(e => e.patch && e.patch.form && e.patch.form.profileName === ''), 'clears the name draft')
+  assert.equal(core.profileData.userName, '新昵称')
+  const snap = snapOf(def)
+  assert.equal(snap.profile.userName, '新昵称')
+  assert.equal(snap.profileConfigured, true)
+  assert.ok(snap.profileLine.includes('新昵称'))
+
+  // old core without setProfile → toast, no throw, profile untouched
+  const saved = core.setProfile
+  core.setProfile = undefined
+  const unsupported = def.actions.profileSave({}, form('another'))
+  assert.ok(unsupported.toast && unsupported.toast.includes('不支持'))
+  assert.equal(snapOf(def).profile.userName, '新昵称')
+  core.setProfile = saved
 })
 
 test('dshGo actions: scanPair without a scanner degrades to a toast (no throw)', (t) => {
@@ -975,37 +1180,199 @@ test('dshGo view: expired / burned code states show distinct notices', (t) => {
   assert.equal(open.includes('配对码已失效'), false)
 })
 
-// ── paste pairing URL (phone-camera QR path) ────────────────────────────────
+// ── unified input info card (IP + port + code + URI → one 连接) ───────────────
 
-test('dshGo view: v2 always has a single-field paste-URL form (v1 read-only has none)', (t) => {
+/** All form nodes of a view whose submit action matches. */
+function formsWithSubmit(view, submit) {
+  const out = []
+  const walk = (v) => {
+    if (Array.isArray(v)) { v.forEach(walk); return }
+    if (!v || typeof v !== 'object') return
+    if (v.type === 'form' && v.submit === submit) out.push(v)
+    for (const x of Object.values(v)) walk(x)
+  }
+  walk(view)
+  return out
+}
+
+test('dshGo view: v2 has ONE input card with IP/port/code/URI fields and a shared pairConnect submit', (t) => {
   const { def } = setupFake(t)
   for (const caps of [V2_CAPS, { ...V2_CAPS, locale: 'en' }]) {
     const view = def.view({}, caps)
     const text = JSON.stringify(view)
-    assert.ok(text.includes('pairPastedUrl'))
-    assert.ok(text.includes('data.form.pairUrl'))
-    assert.ok(text.includes('"placeholder":"http://192.168.1.5:8788/pair?..."'))
-    const forms = []
-    const walk = (v) => {
-      if (Array.isArray(v)) { v.forEach(walk); return }
-      if (!v || typeof v !== 'object') return
-      if (v.type === 'form' && v.submit === 'pairPastedUrl') forms.push(v)
-      for (const x of Object.values(v)) walk(x)
+    assert.ok(text.includes('"submit":"pairConnect"'), 'unified connect action')
+    assert.equal(text.includes('pairManual'), false, 'old manual form removed from the view')
+    assert.equal(text.includes('pairPastedUrl'), false, 'old paste-URL form removed from the view')
+    const forms = formsWithSubmit(view, 'pairConnect')
+    assert.equal(forms.length, 1, 'exactly one input info form')
+    const fields = forms[0].children.filter(c => c.type === 'textField')
+    assert.deepEqual(fields.map(f => f.bind), [
+      'data.form.host', 'data.form.port', 'data.form.code', 'data.form.pairUrl',
+    ], 'four fields inside ONE form node, in IP / port / code / URI order')
+    assert.equal(forms[0].submitLabel, caps.locale === 'en' ? 'Connect' : '连接')
+    for (const f of fields) {
+      assert.ok(f.label && typeof f.label === 'string', 'every field has a label')
+      assert.ok(typeof f.placeholder === 'string' && f.placeholder.length > 0, 'every field has a placeholder')
     }
+    // only the single unified form (plus the dialInvite/profile forms are absent in the no-invite state)
+    const allForms = []
+    const walk = (v) => { if (Array.isArray(v)) return v.forEach(walk); if (!v || typeof v !== 'object') return; if (v.type === 'form') allForms.push(v); for (const x of Object.values(v)) walk(x) }
     walk(view)
-    assert.equal(forms.length, 1)
-    const inputs = forms[0].children.filter(c => c.type === 'textField')
-    assert.equal(inputs.length, 1, 'single-field form')
-    assert.equal(inputs[0].bind, 'data.form.pairUrl')
+    assert.equal(allForms.filter(f => f.submit !== 'groupCreate' && f.submit !== 'roomCreate' && f.submit !== 'profileSave').length, 1, 'no duplicate manual/paste form remains')
   }
   const zh = JSON.stringify(def.view({}, V2_CAPS))
-  assert.ok(zh.includes('手机相机扫二维码后复制链接粘贴到这里'))
-  assert.ok(zh.includes('粘贴配对 URL'))
+  assert.ok(zh.includes('手机相机扫二维码后复制链接粘贴到这里'), 'QR paste hint stays near the URI field')
+  assert.ok(zh.includes('输入信息'), 'input card label')
+  assert.ok(zh.includes('6 位配对码'))
+  assert.ok(zh.includes('"placeholder":"192.168.1.114"'), 'IP placeholder')
+  assert.ok(zh.includes('"placeholder":"8080"'), 'port placeholder')
   const en = JSON.stringify(def.view({}, { ...V2_CAPS, locale: 'en' }))
   assert.ok(en.includes('After scanning the QR with the phone camera, copy the link and paste it here.'))
+  assert.ok(en.includes('Enter pairing info'))
   const v1 = JSON.stringify(def.view({}, V1_CAPS))
+  assert.equal(v1.includes('pairConnect'), false)
   assert.equal(v1.includes('pairPastedUrl'), false)
   assert.equal(v1.includes('data.form.'), false, 'v1 has no bindings to form drafts')
+})
+
+test('dshGo view: input card keeps node/depth budget for every pairing state and locale', (t) => {
+  const { core, def } = setupFake(t)
+  for (const [stateName, state] of CARD_STATES) {
+    core.invites = state.invites
+    core.outgoing = state.outgoing
+    for (const [capsName, caps] of ALL_CAPS) {
+      const view = def.view({}, caps)
+      const stats = viewStats(view)
+      assert.ok(stats.nodes <= 120, `${stateName}/${capsName}: nodes ${stats.nodes}`)
+      assert.ok(stats.depth <= 8, `${stateName}/${capsName}: depth ${stats.depth}`)
+      assert.ok(Buffer.byteLength(JSON.stringify(view)) <= 32 * 1024, `${stateName}/${capsName}: bytes`)
+    }
+  }
+})
+
+// ── pairing info card: 「配对链接」 row (pair.card.uri) ───────────────────────
+
+test('dshGo view: pairing info card shows a 「配对链接」 row bound to data.pairing.uri only while a code is open', (t) => {
+  const { core, def } = setupFake(t)
+  for (const caps of [V2_CAPS, { ...V2_CAPS, locale: 'en' }, V1_CAPS, { locale: 'en' }]) {
+    const text = JSON.stringify(def.view({}, caps))
+    assert.ok(text.includes('data.pairing.uri'), 'URI row is bound to the snapshot pairing.uri')
+    assert.ok(caps.locale === 'en' ? text.includes('Pairing link') : text.includes('配对链接'), 'row label')
+  }
+  // code open → uri is the http link
+  const snap = snapOf(def)
+  assert.equal(snap.pairing.state, 'open')
+  assert.ok(snap.pairing.uri.startsWith('http://192.168.1.5:8788/pair?'), 'open code exposes the http pairing link')
+  // expired: no URI in the snapshot and no URI row in either view (no stale link)
+  core.state.lanPairState = 'expired'
+  assert.equal(snapOf(def).pairing.uri, '', 'expired code has no URI')
+  for (const caps of [V2_CAPS, V1_CAPS, { ...V2_CAPS, locale: 'en' }]) {
+    const text = JSON.stringify(def.view({}, caps))
+    assert.equal(text.includes('data.pairing.uri'), false, 'no URI row when the code is expired')
+    assert.equal(text.includes('配对链接'), false, 'no 配对链接 label when the code is expired')
+    assert.equal(text.includes('Pairing link'), false, 'no Pairing link label when the code is expired')
+  }
+  // burned: same
+  core.state.lanPairState = 'burned'
+  assert.equal(snapOf(def).pairing.uri, '')
+  assert.equal(JSON.stringify(def.view({}, V2_CAPS)).includes('data.pairing.uri'), false)
+  core.state.lanPairState = 'open'
+})
+
+// ── devices page: discovered list + connected paired devices + footer ────────
+
+test('dshGo snapshot: discovered rows carry IP/port + invitePair; footer says 已发现 N 台', (t) => {
+  const { core, def } = setupFake(t)
+  let snap = snapOf(def)
+  assert.equal(snap.discoveredCount, 1)
+  assert.equal(snap.counts.discovered, 1)
+  assert.ok(snap.discoveredFooter.includes('已发现 1 台'), 'footer carries the count')
+  const item = snap.discovered[0]
+  assert.equal(item.title, 'Peer')
+  assert.equal(item.ip, '192.168.1.9')
+  assert.equal(item.port, 8788)
+  assert.ok(item.subtitle.includes('192.168.1.9:8788'), 'row subtitle shows IP:port')
+  assert.ok(item.subtitle.includes('linux'), 'row subtitle shows the platform')
+  assert.deepEqual(item.action, { id: 'invitePair', args: { deviceId: 'p1' } })
+
+  core.listDiscovered = () => [
+    { deviceId: 'p1', name: 'Peer', platform: 'linux', lanPort: 8788, lanAddrs: ['192.168.1.9'], lastSeen: 1 },
+    { deviceId: 'p2', name: 'Peer 2', platform: 'darwin', lanPort: 9000, lanAddrs: ['192.168.1.10'], lastSeen: 2 },
+  ]
+  snap = snapOf(def)
+  assert.equal(snap.discoveredCount, 2)
+  assert.equal(snap.counts.discovered, 2)
+  assert.ok(snap.discoveredFooter.includes('已发现 2 台'), 'footer count follows the list')
+  assert.ok(snap.discoveredFooter.includes('2 discovered'))
+  assert.equal(snap.discovered[1].ip, '192.168.1.10')
+  assert.equal(snap.discovered[1].port, 9000)
+
+  core.listDiscovered = () => []
+  snap = snapOf(def)
+  assert.equal(snap.discoveredCount, 0)
+  assert.equal(snap.discovered.length, 0)
+  assert.ok(snap.discoveredFooter.length > 0, 'empty state still has a footer text')
+})
+
+test('dshGo snapshot: paired devices carry ip/port/connected (已连接) and self is 本机', (t) => {
+  const { core, def } = setupFake(t)
+  core.listDevices = () => [
+    { deviceId: 'self-id', name: 'GoPhone', self: true, online: true, transport: 'self' },
+    { deviceId: 'p1', name: 'Peer LAN', online: true, transport: 'lan', lanEndpoints: [{ host: '192.168.1.9', port: 8788 }] },
+    { deviceId: 'p2', name: 'Peer Relay', online: true, transport: 'relay' },
+    { deviceId: 'p3', name: 'Peer Offline', online: false, transport: 'offline' },
+  ]
+  const snap = snapOf(def)
+  const [self, lan, relay, offline] = snap.devices
+  assert.equal(self.connected, true, 'self is always connected')
+  assert.ok(self.subtitle.includes('本机'), 'self row says 本机')
+  assert.equal(self.ip, '192.168.1.5', 'self IP comes from status.lanAddrs')
+  assert.equal(self.port, 8788)
+  assert.equal(self.action, undefined, 'self has no unpair action')
+  assert.equal(lan.connected, true)
+  assert.equal(lan.ip, '192.168.1.9')
+  assert.equal(lan.port, 8788)
+  assert.ok(lan.subtitle.includes('已连接'), 'connected LAN peer shows 已连接')
+  assert.ok(lan.subtitle.includes('192.168.1.9:8788'), 'row shows IP:port')
+  assert.deepEqual(lan.action, { id: 'removeDevice', args: { deviceId: 'p1' } })
+  assert.equal(relay.connected, true, 'online relay peer counts as connected')
+  assert.ok(relay.subtitle.includes('已连接'))
+  assert.equal(offline.connected, false, 'offline peer is not connected')
+  assert.ok(offline.subtitle.includes('离线'), 'offline peer says 离线')
+  assert.equal(offline.subtitle.includes('已连接'), false)
+  assert.equal(offline.ip, '')
+  assert.equal(offline.port, 0)
+})
+
+test('dshGo view: Devices tab lists discovered devices first (tap = 配对), paired devices, and the footer', (t) => {
+  const { core, def } = setupFake(t)
+  core.listDevices = () => [
+    { deviceId: 'self-id', name: 'GoPhone', self: true, online: true, transport: 'self' },
+    { deviceId: 'p1', name: 'Peer LAN', online: true, transport: 'lan', lanEndpoints: [{ host: '192.168.1.9', port: 8788 }] },
+  ]
+  for (const caps of [V2_CAPS, { ...V2_CAPS, locale: 'en' }]) {
+    const view = def.view({}, caps)
+    const devicesTab = view.items.find(i => i.label === (caps.locale === 'en' ? 'Devices' : '设备'))
+    assert.ok(devicesTab, 'devices tab exists')
+    const text = JSON.stringify(devicesTab)
+    assert.ok(text.includes('data.discovered'), 'discovered list on the devices page')
+    assert.ok(text.includes('data.discoveredFooter'), 'footer bound to discoveredFooter')
+    assert.ok(text.includes('data.devices'), 'paired devices list')
+    assert.ok(text.includes(caps.locale === 'en' ? 'Discovered devices' : '发现设备'))
+    assert.ok(text.includes(caps.locale === 'en' ? 'Paired devices' : '已配对设备'))
+    assert.ok(text.includes(caps.locale === 'en' ? 'connected = paired device' : '已连接 = 已配对设备'), 'hint explains 已连接')
+    // discovered section comes before the paired devices list
+    assert.ok(text.indexOf('data.discovered') < text.indexOf('data.devices'), 'discovered section precedes paired devices')
+    assert.ok(text.indexOf('data.discoveredFooter') < text.indexOf('data.devices'), 'footer sits under the discovered list')
+    assert.ok(viewStats(view).nodes <= 120)
+  }
+  const en = JSON.stringify(def.view({}, { ...V2_CAPS, locale: 'en' }))
+  assert.ok(en.includes('Nearby devices (tap 配对 to invite)'))
+  // v1 also carries the footer under the nearby list
+  const v1 = JSON.stringify(def.view({}, V1_CAPS))
+  assert.ok(v1.includes('data.discoveredFooter'), 'v1 nearby list has the footer too')
+  assert.ok(v1.includes('已配对设备'), 'v1 paired list heading')
+  assert.equal(v1.includes('data.form.'), false)
 })
 
 test('cardContainer / cardContainerType: inline stack by default, known wrapper only when advertised', () => {

@@ -26,28 +26,36 @@
  * `data` emits a full snapshot (≤ 32 KiB, 4 Hz max); the view reads it through
  * `$` bindings (`{ $: 'data.…' }`) — the STATIC fallback file has none.
  *
- * Panel IA: 配对 / 设备 / 分组 / 房间 (no keyValue status wall, no task list).
+ * Panel IA: 配对 / 设备 / 分组 / 房间 / 我的 (no keyValue status wall, no task list).
  *   - 配对: ONE-CODE-SIDE pairing. The invited device only taps 同意 → the core
  *     generates a fresh 6-digit code and this panel shows it; the inviter (the
- *     other device) types that code and dials. The panel renders a state-driven
- *     **pairing card** at the top (incoming pending / incoming accepted with the
- *     code / outgoing accepted with the code form / outgoing pending), plus the
- *     general this-device code, nearby discovered devices (invite), outgoing
- *     invites list, incoming invites list (tap = accept), a "paste pairing URL"
- *     form (the phone-camera QR path: scan, copy link, paste here), the manual
- *     address+port+code form, and an optional scan action only when the bridge
- *     advertises a camera/scan capability. DSH Go has NO dialog/sheet/modal
- *     components today: if `caps.components` ever advertises one of them the card
- *     is wrapped in it, otherwise it is rendered inline at the top of the tab.
- *   - 设备: tap = 解除配对 (core.removePeer, no block), separate 拉黑 rows
- *     (core.blockDevice), blocked list + 解除拉黑 (core.unblockPeer).
+ *     other device) types that code and dials. The panel renders:
+ *       · a compact **personal info card** at the top (core.profile() → local
+ *         self-defined name + userId, with a v2 `profileSave` form);
+ *       · a state-driven **pairing card** (incoming pending / incoming accepted
+ *         with the code / outgoing accepted with the code form / outgoing pending);
+ *       · the general this-device code, its **pairing info** row 「配对链接」
+ *         (`pairing.uri`, only while a code is open), nearby discovered devices
+ *         (invite), outgoing/incoming invites lists (tap = accept);
+ *       · ONE unified **input info card**: IP + port + 6-digit code + pairing URI
+ *         fields sharing one 连接 (`pairConnect`) action (the URI field replaces
+ *         the old separate paste form; the old `pairManual` / `pairPastedUrl`
+ *         actions stay registered for compatibility), and an optional scan action
+ *         only when the bridge advertises a camera/scan capability.
+ *     DSH Go has NO dialog/sheet/modal components today: if `caps.components`
+ *     ever advertises one of them the pairing card is wrapped in it, otherwise
+ *     it is rendered inline at the top of the tab.
+ *   - 设备: 发现设备 (discovered rows, tap = invitePair; footer 已发现 N 台),
+ *     已配对设备 (connected paired devices show 已连接; tap = 解除配对 via
+ *     core.removePeer, no block), separate 拉黑 rows (core.blockDevice), blocked
+ *     list + 解除拉黑 (core.unblockPeer).
  *   - 分组: create form, list, delete (core.listGroups/createGroup/deleteGroup).
  *   - 房间: create form, list, delete (core.rooms/createRoom/deleteRoom).
  *
  * View language: v2 tabs + text fields only when the app advertises those
  * components (`caps.components`); otherwise a v1 stack (read-only, no inputs —
- * pairing then happens from the other device's management page or the paste/
- * manual forms on a v2 device).
+ * pairing then happens from the other device's management page, or from the
+ * unified input info card on a v2 device).
  */
 const PANEL_ID = 'pluribus'
 const ACTION_ID = 'pluribus-open'
@@ -187,6 +195,18 @@ export function registerDshGo(ctx, core) {
       }
       const sortedOutgoing = () => outgoingList().slice().sort((a, b) => (Number(b?.createdAt) || 0) - (Number(a?.createdAt) || 0))
 
+      /** Local self-defined profile (core.profile()); old cores without it → empty. */
+      const readProfile = () => {
+        let raw = null
+        try { if (typeof core.profile === 'function') raw = core.profile() } catch { raw = null }
+        const p = raw && typeof raw === 'object' ? raw : {}
+        return {
+          userName: clip(String(p.userName || ''), 32),
+          userId: clip(String(p.userId || ''), 32),
+          avatar: clip(String(p.avatar || ''), 64),
+        }
+      }
+
       /**
        * The state-driven pairing card (small + JSON-serializable). Priority:
        *   incoming accepted → incoming newest pending → outgoing accepted →
@@ -246,12 +266,21 @@ export function registerDshGo(ctx, core) {
         const devices = arr(typeof core.listDevices === 'function' ? core.listDevices() : [])
         const groups = arr(typeof core.listGroups === 'function' ? core.listGroups() : [])
         const rooms = arr(typeof core.rooms === 'function' ? core.rooms() : [])
+        const profile = readProfile()
+        const discoveredCount = discovered.length
 
-        const discoveredItems = discovered.slice(0, 12).map(r => ({
-          title: clip(r.name || r.deviceId, 60),
-          subtitle: clip([...arr(r.lanAddrs).slice(0, 2), r.lanPort || r.port || ''].filter(Boolean).join(':').replace(/:$/, '') + (r.platform ? ` · ${r.platform}` : ''), 120),
-          action: { id: 'invitePair', args: { deviceId: String(r.deviceId) } },
-        }))
+        // Discovered devices: one row shows IP:port + platform; tap = 配对 (invitePair).
+        const discoveredItems = discovered.slice(0, 12).map(r => {
+          const ip = String(arr(r.lanAddrs)[0] || r.host || '')
+          const port = Number(r.lanPort || r.port) || 0
+          return {
+            title: clip(r.name || r.deviceId, 60),
+            ip,
+            port,
+            subtitle: clip([[ip, port].filter(Boolean).join(':'), r.platform].filter(Boolean).join(' · '), 120),
+            action: { id: 'invitePair', args: { deviceId: String(r.deviceId) } },
+          }
+        })
 
         // Incoming invites: a tap on the row ACCEPTS (never rejects). 拒绝 is the
         // explicit action-row button on the pairing card ("rejectCard").
@@ -289,12 +318,31 @@ export function registerDshGo(ctx, core) {
           }
         })
 
-        const deviceItems = devices.slice(0, 20).map(d => ({
-          title: clip(d.name || d.deviceId, 60),
-          subtitle: clip([d.self ? '本机/self' : (d.online ? '在线/online' : '离线/offline'), d.transport || '', ...arr(d.lanEndpoints).slice(0, 1).map(e => `${e.host}:${e.port}`)].filter(Boolean).join(' · '), 120),
-          ...(d.dispatchPolicy ? { trailing: d.dispatchPolicy } : {}),
-          ...(d.self ? {} : { action: { id: 'removeDevice', args: { deviceId: String(d.deviceId) } } }),
-        }))
+        // Paired devices (incl. self): IP + port + a `connected` flag. Connected =
+        // self, or a peer that is online over lan/relay. Connected rows say 已连接.
+        const selfIp = String(arr(status.lanAddrs)[0] || '')
+        const selfPort = Number(status.lanPort) || 0
+        const deviceItems = devices.slice(0, 20).map(d => {
+          const isSelf = d.self === true
+          const ep = arr(d.lanEndpoints)[0]
+          const epObj = ep && typeof ep === 'object' ? ep : {}
+          const ip = String(isSelf ? selfIp : (epObj.host || arr(d.lanAddrs)[0] || ''))
+          const port = Number(isSelf ? selfPort : (epObj.port || d.lanPort || 0)) || 0
+          const transport = String(d.transport || '')
+          const connected = isSelf || (d.online !== false && (transport === 'lan' || transport === 'relay'))
+          const where = [ip, port].filter(Boolean).join(':')
+          const head = isSelf ? '本机/self' : (connected ? '已连接/connected' : (d.online ? '在线/online' : '离线/offline'))
+          return {
+            title: clip(d.name || d.deviceId, 60),
+            ip,
+            port,
+            connected,
+            ...(isSelf ? { self: true } : {}),
+            subtitle: clip([head, connected && !isSelf ? transport : '', where].filter(Boolean).join(' · '), 120),
+            ...(d.dispatchPolicy ? { trailing: d.dispatchPolicy } : {}),
+            ...(isSelf ? {} : { action: { id: 'removeDevice', args: { deviceId: String(d.deviceId) } } }),
+          }
+        })
         // 拉黑 is a separate entry: a tap on a device row unpairs it (no block),
         // this row blocks it.
         const blockItems = devices.filter(d => !d.self).slice(0, 20).map(d => ({
@@ -322,6 +370,10 @@ export function registerDshGo(ctx, core) {
 
         const pendingCount = invites.filter(i => i && i.status !== 'accepted').length
         const card = pairCard()
+        const profileLine = profile.userName
+          ? clip(`个人信息：${profile.userName}${profile.userId ? ` · ${profile.userId}` : ''}`, 120)
+          : '个人信息：未设置 / not set'
+        const discoveredFooter = `已发现 ${discoveredCount} 台 / ${discoveredCount} discovered`
 
         return {
           deviceName: clip(status.deviceName || '', 80),
@@ -330,6 +382,10 @@ export function registerDshGo(ctx, core) {
           relayReady: Boolean(status.relayReady),
           discoveryReady: Boolean(status.discoveryReady),
           addrText: info.endpoints.length ? info.endpoints.join(', ') : '',
+          profile,
+          profileConfigured: Boolean(profile.userName),
+          profileLine,
+          profileInitial: profile.userName ? [...profile.userName][0].toUpperCase() : '?',
           pairing: {
             code: info.code,
             uri: info.uri,
@@ -344,6 +400,8 @@ export function registerDshGo(ctx, core) {
             card,
           },
           discovered: discoveredItems,
+          discoveredCount,
+          discoveredFooter,
           pendingInvites: inviteItems,
           inviteOptions,
           outgoingInvites: outgoingItems,
@@ -356,7 +414,7 @@ export function registerDshGo(ctx, core) {
           form: {
             host: '', port: '', code: '', inviteId: '', inviteCode: '',
             groupName: '', roomTitle: '',
-            pairUrl: '', dialCode: '',
+            pairUrl: '', dialCode: '', profileName: '',
           },
           counts: {
             discovered: discoveredItems.length,
@@ -387,13 +445,13 @@ export function registerDshGo(ctx, core) {
 
       const pairingHint = (caps) => L(
         caps,
-        '把本机地址和配对码告诉对方；也可在下方输入对方的地址、端口和配对码。你被邀请时只需点「同意」，让对方输入本机配对码。',
-        'Share this address and pairing code; or enter the other device\'s address, port and code below. When invited, just tap Accept and let the other device enter the code this one shows.',
+        '把本机地址和配对码告诉对方；也可在下方输入信息卡里填对方的 IP、端口和 6 位配对码（或粘贴配对 URI），点「连接」。你被邀请时只需点「同意」，让对方输入本机配对码。',
+        'Share this address and pairing code; or fill the other device\'s IP, port and 6-digit code (or paste the pairing URI) in the input info card below and tap Connect. When invited, just tap Accept and let the other device enter the code this one shows.',
       )
       const codeHint = (caps) => L(
         caps,
-        '配对码 10 分钟内有效；点「生成配对码」刷新。扫码配对需要 bridge 的摄像头能力（当前构建未提供）：用手机相机扫「同乐者」管理页上的二维码并粘贴配对 URL，或直接输入地址+配对码。',
-        'The code is valid for 10 minutes; tap "New code" to refresh. Scanning needs a bridge camera capability (not offered by current builds): scan the QR on the Pluribus management page with the phone camera and paste the pairing URL, or type the address + code.',
+        '配对码 10 分钟内有效；点「生成配对码」刷新。扫码配对需要 bridge 的摄像头能力（当前构建未提供）：用手机相机扫「同乐者」管理页上的二维码并粘贴配对 URI，或直接输入 IP+端口+配对码。',
+        'The code is valid for 10 minutes; tap "New code" to refresh. Scanning needs a bridge camera capability (not offered by current builds): scan the QR on the Pluribus management page with the phone camera and paste the pairing URI, or type the IP + port + code.',
       )
 
       // The pairing card is state-driven: the view function reads the live core
@@ -493,21 +551,48 @@ export function registerDshGo(ctx, core) {
         return []
       }
 
-      const pasteUrlNodes = (caps) => [
+      // One "input info" card: IP + port + 6-digit code + pairing URI, all sharing
+      // one 连接 submit (`pairConnect`). The URI field replaces the old separate
+      // "paste pairing URL" form; the old `pairManual` / `pairPastedUrl` actions
+      // stay registered for compatibility.
+      const inputCardNodes = (caps) => [
         { type: 'text', text: L(caps, '手机相机扫二维码后复制链接粘贴到这里', 'After scanning the QR with the phone camera, copy the link and paste it here.'), tone: 'muted' },
-        { type: 'form', label: L(caps, '粘贴配对 URL', 'Paste pairing URL'), submit: 'pairPastedUrl', submitLabel: L(caps, '连接', 'Connect'), children: [
-          { type: 'textField', label: L(caps, '配对 URL', 'Pairing URL'), bind: 'data.form.pairUrl', placeholder: 'http://192.168.1.5:8788/pair?...' },
-        ] },
+        {
+          type: 'form',
+          label: L(caps, '输入信息', 'Enter pairing info'),
+          submit: 'pairConnect',
+          submitLabel: L(caps, '连接', 'Connect'),
+          children: [
+            { type: 'textField', label: L(caps, 'IP 地址', 'IP address'), bind: 'data.form.host', placeholder: '192.168.1.114' },
+            { type: 'textField', label: L(caps, '端口', 'Port'), bind: 'data.form.port', placeholder: '8080' },
+            { type: 'textField', label: L(caps, '6 位配对码', '6-digit code'), bind: 'data.form.code', placeholder: '123456' },
+            { type: 'textField', label: L(caps, '配对 URI', 'Pairing URI'), bind: 'data.form.pairUrl', placeholder: 'http://192.168.1.114:8080/pair?...' },
+          ],
+        },
       ]
 
-      const manualFormNode = (caps) => ({
-        type: 'form', label: L(caps, '用地址和配对码连接', 'Connect with address + code'), submit: 'pairManual', submitLabel: L(caps, '连接', 'Connect'),
-        children: [
-          { type: 'textField', label: L(caps, '对方地址', 'Host'), bind: 'data.form.host', placeholder: '192.168.1.5' },
-          { type: 'textField', label: L(caps, '端口', 'Port'), bind: 'data.form.port', placeholder: '8788' },
-          { type: 'textField', label: L(caps, '对方配对码', 'Pairing code'), bind: 'data.form.code', placeholder: '123456' },
-        ],
-      })
+      // 「配对链接」 row: only while a code is open (an expired/burned/absent
+      // code has no usable link, so no stale URI is rendered at all).
+      const uriRowNodes = (caps) => {
+        if (!pairInfo().uri) return []
+        return [
+          { type: 'text', text: L(caps, '配对链接', 'Pairing link'), tone: 'muted' },
+          { type: 'text', text: B('pairing.uri') },
+        ]
+      }
+
+      /** Local self-defined profile card: read-only line + v2 edit form (profileSave). */
+      const profileCardNodes = (caps) => [
+        { type: 'text', text: L(caps, '个人信息', 'Personal info') },
+        { type: 'text', text: B('profileInitial'), style: { size: 'display', weight: 'bold' } },
+        { type: 'text', text: B('profileLine') },
+        {
+          type: 'form', label: L(caps, '修改昵称', 'Edit name'), submit: 'profileSave', submitLabel: L(caps, '保存', 'Save'),
+          children: [
+            { type: 'textField', label: L(caps, '昵称（不含 @）', 'Name (no @)'), bind: 'data.form.profileName', placeholder: L(caps, '输入昵称', 'Your name') },
+          ],
+        },
+      ]
 
       const v2View = (caps) => ({
         v: 2,
@@ -522,8 +607,10 @@ export function registerDshGo(ctx, core) {
               ...codeStateNotices(caps),
               pairingActions(caps),
               { type: 'text', text: B('pairing.code') },
+              ...uriRowNodes(caps),
               { type: 'text', text: codeHint(caps), tone: 'muted' },
               { type: 'text', text: pairingHint(caps), tone: 'muted' },
+              ...inputCardNodes(caps),
               ...(hasOutgoing()
                 ? [
                     { type: 'text', text: L(caps, '已发出的邀请（点条目取消 / 收到同意后输入配对码）', 'Sent invites (tap to cancel / enter the code once accepted)'), tone: 'muted' },
@@ -533,8 +620,6 @@ export function registerDshGo(ctx, core) {
               { type: 'text', text: L(caps, '待处理的邀请（点条目同意；拒绝请用上方卡片按钮）', 'Invites (tap an entry to accept; use the card button above to reject)'), tone: 'muted' },
               { type: 'list', items: B('pendingInvites') },
               ...(!hasInvites() ? [{ type: 'text', text: L(caps, '暂无待处理的邀请。', 'No pending invites.'), tone: 'muted' }] : []),
-              ...pasteUrlNodes(caps),
-              manualFormNode(caps),
               { type: 'text', text: L(caps, '附近的设备', 'Nearby devices'), tone: 'muted' },
               { type: 'list', items: B('discovered') },
             ],
@@ -543,8 +628,13 @@ export function registerDshGo(ctx, core) {
             label: L(caps, '设备', 'Devices'),
             children: [
               { type: 'text', text: B('deviceName') },
+              { type: 'text', text: L(caps, '发现设备', 'Discovered devices') },
+              { type: 'text', text: L(caps, '附近的设备（点「配对」邀请）', 'Nearby devices (tap 配对 to invite)'), tone: 'muted' },
+              { type: 'list', items: B('discovered') },
+              { type: 'text', text: B('discoveredFooter'), tone: 'muted' },
+              { type: 'text', text: L(caps, '已配对设备', 'Paired devices') },
               { type: 'list', items: B('devices') },
-              { type: 'text', text: L(caps, '点条目 = 解除配对（不拉黑，可重新配对）。', 'Tap an entry to unpair (no block; it can pair again).'), tone: 'muted' },
+              { type: 'text', text: L(caps, '已连接 = 已配对设备（点条目解除配对，不拉黑，可重新配对）。', 'connected = paired device (tap to unpair; no block, it can pair again).'), tone: 'muted' },
               ...(hasBlockable()
                 ? [
                     { type: 'text', text: L(caps, '拉黑（对方无法再配对）', 'Block (it cannot pair again)'), tone: 'muted' },
@@ -582,6 +672,13 @@ export function registerDshGo(ctx, core) {
               { type: 'text', text: L(caps, '点条目删除房间（仅房主）。', 'Tap an entry to delete it (owner only).'), tone: 'muted' },
             ],
           },
+          {
+            label: L(caps, '我的', 'Me'),
+            children: [
+              ...profileCardNodes(caps),
+              { type: 'text', text: L(caps, '个人信息只保存在本机，用来在设备列表里显示你的昵称。', 'Your profile is stored only on this device and used to show your name in device lists.'), tone: 'muted' },
+            ],
+          },
         ],
       })
 
@@ -590,11 +687,13 @@ export function registerDshGo(ctx, core) {
         type: 'stack',
         title: L(caps, '同乐者', 'Pluribus'),
         children: [
-          { type: 'text', text: L(caps, '配对 / 设备 / 分组 / 房间', 'Pairing / Devices / Groups / Rooms') },
+          { type: 'text', text: L(caps, '配对 / 设备 / 分组 / 房间 / 我的', 'Pairing / Devices / Groups / Rooms / Me') },
           ...v1CardNodes(caps),
+          { type: 'text', text: B('profileLine'), tone: 'muted' },
           { type: 'text', text: B('addrText') },
           ...codeStateNotices(caps),
           { type: 'text', text: B('pairing.code') },
+          ...uriRowNodes(caps),
           { type: 'text', text: L(caps, '此应用版本不支持表单输入：请用另一台设备的「同乐者 → 配对」输入本机地址 + 配对码；本机可生成码并邀请附近设备。', 'This app version has no form inputs: use Pluribus → Pairing on another device with this address + code; here you can generate a code and invite nearby devices.'), tone: 'muted' },
           pairingActions(caps),
           ...(hasOutgoing()
@@ -605,9 +704,10 @@ export function registerDshGo(ctx, core) {
             : []),
           { type: 'text', text: L(caps, '附近的设备', 'Nearby devices'), tone: 'muted' },
           { type: 'list', items: B('discovered') },
+          { type: 'text', text: B('discoveredFooter'), tone: 'muted' },
           { type: 'text', text: L(caps, '待处理邀请（点条目同意）', 'Pending invites (tap an entry to accept)'), tone: 'muted' },
           { type: 'list', items: B('pendingInvites') },
-          { type: 'text', text: L(caps, '设备', 'Devices'), tone: 'muted' },
+          { type: 'text', text: L(caps, '已配对设备', 'Paired devices'), tone: 'muted' },
           { type: 'list', items: B('devices') },
           ...(hasBlockable()
             ? [
@@ -674,7 +774,7 @@ export function registerDshGo(ctx, core) {
           const info = pairInfo()
           return JSON.stringify([
             c ? [c.kind, c.status, c.inviteId, c.legacy === true] : null,
-            hasInvites(), hasOutgoing(), hasBlocked(), hasBlockable(), info.state,
+            hasInvites(), hasOutgoing(), hasBlocked(), hasBlockable(), info.state, Boolean(info.uri),
           ])
         } catch { return '' }
       }
@@ -954,6 +1054,55 @@ export function registerDshGo(ctx, core) {
               return [{ patch: { form: { host: '', port: '', code: '' } } }, toast('配对成功')]
             } catch (e) { return fail(e) }
           }, 15000)
+        },
+        // Unified "input info card": one 连接 submit tries the pairing URI first
+        // (when non-empty), otherwise IP + port + 6-digit code. Clears the drafts
+        // on success; keeps them on failure so the user can retry.
+        pairConnect: (scope, event) => {
+          const pairUrl = formValue(event, 'pairUrl')
+          const host = formValue(event, 'host')
+          const portText = formValue(event, 'port') || '8788'
+          const code = formValue(event, 'code')
+          if (pairUrl) {
+            const parsed = parsePairUri(pairUrl)
+            if (!parsed) return toast('不是有效的配对链接')
+            if (!parsed.code) return toast('链接里没有配对码，请在设备上生成新的二维码')
+            return deferred('连接中', async () => {
+              try {
+                const ok = await pairWithCode({ host: parsed.host, port: parsed.port, code: parsed.code })
+                if (!ok) return toast(lastFailureText())
+                push()
+                refreshView()
+                return [{ patch: { form: { pairUrl: '', host: '', port: '', code: '' } } }, toast('配对成功')]
+              } catch (e) { return fail(e) }
+            }, 15000)
+          }
+          if (!host) return toast('请填写 IP 地址')
+          const port = Number(portText)
+          if (!portText || !Number.isInteger(port) || port < 1 || port > 65535) return toast('请填写端口')
+          if (!code) return toast('请填写 6 位配对码')
+          return deferred('连接中', async () => {
+            try {
+              const ok = await pairWithCode({ host, port, code })
+              if (!ok) return toast(lastFailureText())
+              push()
+              refreshView()
+              return [{ patch: { form: { host: '', port: '', code: '', pairUrl: '' } } }, toast('配对成功')]
+            } catch (e) { return fail(e) }
+          }, 15000)
+        },
+        // Personal info card (v2 only): save the local self-defined nickname into
+        // core.setProfile (same validation as core: non-empty, <=32, no '@').
+        profileSave: (scope, event) => {
+          const userName = formValue(event, 'profileName')
+          if (typeof core.setProfile !== 'function') return toast('当前版本不支持保存个人资料')
+          if (!userName) return toast('请填写昵称')
+          if (userName.includes('@')) return toast('昵称不能包含 @')
+          if (userName.length > 32) return toast('昵称不能超过 32 个字符')
+          try { core.setProfile({ userName }) } catch (e) { return toast(`保存失败: ${clip(String(e?.message || e), 30)}`) }
+          push()
+          refreshView()
+          return [{ refresh: true }, { patch: { form: { profileName: '' } } }, toast('已保存个人资料')]
         },
         scanPair: () => {
           const scan = scannerFn()

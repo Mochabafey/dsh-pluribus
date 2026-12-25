@@ -62,6 +62,10 @@ async function handleRpc(core, method, payload) {
       return core.status()
     case 'device.updateCard':
       return core.setDeviceName(payload.name)
+    case 'profile.get':
+      return core.profile()
+    case 'profile.set':
+      return core.setProfile({ userName: payload.userName, avatar: payload.avatar })
     case 'settings.set':
       return core.setSettings(payload)
     case 'devices.list':
@@ -89,6 +93,9 @@ async function handleRpc(core, method, payload) {
       return core.pairInfo()
     case 'lan.pair':
       return core.pairViaLan(payload)
+    case 'pair.probe':
+      // No-code search step: dial host:port, learn deviceId/name, never pair.
+      return core.probePair({ host: payload.host, port: payload.port, timeoutMs: payload.timeoutMs })
     case 'room.bindTarget':
       return core.bindSession(payload.sessionId, payload.roomId)
     case 'room.invite':
